@@ -59,7 +59,7 @@ type AlertDeduplicator interface {
 	ShouldEmit(ctx context.Context, runID string, alertType string, severity string) (bool, error)
 }
 
-type RunCommandSender struct {
+type RunCommand struct {
 	Kind            string // "CONTROL" OU "INTERVENE"
 	Action          string // "START", "STOP", "PAUSE", "RESUME", "INTERVENE"
 	SpeedMultiplier int
