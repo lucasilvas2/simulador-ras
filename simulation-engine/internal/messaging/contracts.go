@@ -83,3 +83,70 @@ type SummaryMetrics struct {
 	TotalAlertsCount    int     `json:"totalAlertsCount"`
 	CriticalAlertsCount int     `json:"criticalAlertsCount"`
 }
+
+// ControlCommand representa o payload do evento simulation.command.control.
+type ControlCommand struct {
+	EventID         string `json:"eventId"`
+	RunID           string `json:"runId"`
+	OccurredAt      string `json:"occurredAt"`
+	SchemaVersion   string `json:"schemaVersion"`
+	Action          string `json:"action"`
+	SpeedMultiplier int    `json:"speedMultiplier,omitempty"`
+}
+
+// InterveneCommand representa o payload do evento simulation.command.intervene.
+type InterveneCommand struct {
+	EventID       string         `json:"eventId"`
+	RunID         string         `json:"runId"`
+	OccurredAt    string         `json:"occurredAt"`
+	SchemaVersion string         `json:"schemaVersion"`
+	Action        string         `json:"action"`
+	EventType     string         `json:"eventType"`
+	TargetEventID *string        `json:"targetEventId"`
+	Params        map[string]any `json:"params"`
+}
+
+// TelemetryTickBatch representa o payload do evento simulation.telemetry.tick.
+type TelemetryTickBatch struct {
+	EventID         string           `json:"eventId"`
+	RunID           string           `json:"runId"`
+	OccurredAt      string           `json:"occurredAt"`
+	SchemaVersion   string           `json:"schemaVersion"`
+	SpeedMultiplier float64          `json:"speedMultiplier"`
+	Points          []TelemetryPoint `json:"points"`
+}
+
+// TelemetryPoint representa um ponto de telemetria por minuto simulado.
+type TelemetryPoint struct {
+	SimulatedMinute    int     `json:"simulatedMinute"`
+	OdMgL              float64 `json:"odMgL"`
+	OdSatPct           float64 `json:"odSatPct"`
+	TempC              float64 `json:"tempC"`
+	Ph                 float64 `json:"ph"`
+	TanMgL             float64 `json:"tanMgL"`
+	Nh3MgL             float64 `json:"nh3MgL"`
+	No2MgL             float64 `json:"no2MgL"`
+	Co2MgL             float64 `json:"co2MgL"`
+	AlkalinityMgLCaCO3 float64 `json:"alkalinityMgLCaCO3"`
+	LivingFishCount    int     `json:"livingFishCount"`
+	AvgWeightGrams     float64 `json:"avgWeightGrams"`
+	BiomassKg          float64 `json:"biomassKg"`
+	SurvivalPct        float64 `json:"survivalPct"`
+	Fcr                float64 `json:"fcr"`
+	CumulativeFeedKg   float64 `json:"cumulativeFeedKg"`
+}
+
+// AlertTriggered representa o payload do evento simulation.alert.triggered.
+type AlertTriggered struct {
+	EventID         string  `json:"eventId"`
+	RunID           string  `json:"runId"`
+	OccurredAt      string  `json:"occurredAt"`
+	SchemaVersion   string  `json:"schemaVersion"`
+	SimulatedMinute int     `json:"simulatedMinute"`
+	Severity        string  `json:"severity"`
+	AlertType       string  `json:"alertType"`
+	Metric          string  `json:"metric"`
+	Value           float64 `json:"value"`
+	Threshold       float64 `json:"threshold"`
+	Message         string  `json:"message"`
+}
