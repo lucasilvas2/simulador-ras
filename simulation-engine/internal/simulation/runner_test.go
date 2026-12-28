@@ -203,3 +203,121 @@ func TestRunner_IntegratesBiologyAndFaults(t *testing.T) {
 		t.Fatalf("expected FAULT_STARTED and FAULT_ENDED, got %+v", sink.eventsApplied)
 	}
 }
+
+type orderedEventSink struct {
+	order   []string
+	batches []TelemetryBatchData
+	alerts  []AlertData
+	results []RunResult
+}
+
+func (s *orderedEventSink) PublishEventApplied(ctx context.Context, data EventAppliedData) error {
+	return nil
+}
+
+func (s *orderedEventSink) PublishTelemetryBatch(ctx context.Context, batch TelemetryBatchData) error {
+	s.order = append(s.order, "telemetry")
+	s.batches = append(s.batches, batch)
+	return nil
+}
+
+func (s *orderedEventSink) PublishAlert(ctx context.Context, alert AlertData) error {
+	s.order = append(s.order, "alert")
+	s.alerts = append(s.alerts, alert)
+	return nil
+}
+
+func (s *orderedEventSink) PublishRunCompleted(ctx context.Context, result RunResult) error {
+	s.order = append(s.order, "completed")
+	s.results = append(s.results, result)
+	return nil
+}
+
+type dedupOnceStub struct {
+	seen map[string]bool
+}
+
+func (d *dedupOnceStub) ShouldEmit(ctx context.Context, runID string, alertType string, severity string) (bool, error) {
+	if d.seen == nil {
+		d.seen = make(map[string]bool)
+	}
+	key := alertType + ":" + severity
+	if d.seen[key] {
+		return false, nil
+	}
+	d.seen[key] = true
+	return true, nil
+}
+
+func TestRunner_BatchingAlertsAndSummaryOrder(t *testing.T) {
+	sink := &orderedEventSink{}
+	dedup := &dedupOnceStub{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var result RunResult
+	Run(ctx, RunInput{
+		RunID:                    "run-batch-alerts",
+		FishCount:                2000,
+		AvgWeightGrams:           600,
+		TankVolumeM3:             10,
+		TotalSystemVolumeM3:      13.33,
+		AerationCapacity:         0.0, // Força queda de OD -> alertas de OD
+		RecirculationFlowM3h:     13.33,
+		FreshWaterFlowM3h:        0.0,
+		WaterTempCelsius:         28.0,
+		PH:                       7.5,
+		AlkalinityMgLCaCO3:       90.0,
+		DailyFeedRatePercent:     4.0,
+		FeedMealsPerDay:          4,
+		ProteinPercent:           32.0,
+		DurationSimulatedMinutes: 25, // 2 lotes de 10 + 1 lote final de 5
+		SpeedMultiplier:          1_000_000,
+		Sink:                     sink,
+		Deduplicator:             dedup,
+		OnCompleted: func(res RunResult) {
+			result = res
+		},
+	})
+
+	if result.FinalStatus != "COMPLETED" {
+		t.Fatalf("expected COMPLETED, got %s", result.FinalStatus)
+	}
+
+	// 1. Todos os 25 minutos devem ter sido entregues em lotes
+	totalPoints := 0
+	for _, b := range sink.batches {
+		totalPoints += len(b.Points)
+	}
+	if totalPoints != 25 {
+		t.Fatalf("expected 25 telemetry points across batches, got %d", totalPoints)
+	}
+
+	// 2. O último lote de telemetria deve ocorrer antes de RunCompleted
+	if len(sink.order) < 2 || sink.order[len(sink.order)-1] != "completed" {
+		t.Fatalf("expected completed to be last event, got %v", sink.order)
+	}
+	lastTelemetryIdx := -1
+	for i, kind := range sink.order {
+		if kind == "telemetry" {
+			lastTelemetryIdx = i
+		}
+	}
+	if lastTelemetryIdx == -1 || lastTelemetryIdx > len(sink.order)-2 {
+		t.Fatalf("expected telemetry batch before completed, order=%v", sink.order)
+	}
+
+	// 3. Deduplicação limita alertas emitidos e SummaryMetrics reflete os extremos
+	if result.TotalAlertsCount == 0 || result.TotalAlertsCount != len(sink.alerts) {
+		t.Fatalf("expected TotalAlertsCount == len(sink.alerts) > 0, got %d vs %d", result.TotalAlertsCount, len(sink.alerts))
+	}
+	if result.MinOdMgL < 0 || result.MinOdMgL >= 6.0 {
+		t.Fatalf("expected MinOdMgL to reflect OD drop, got %v", result.MinOdMgL)
+	}
+	if result.MaxCo2MgL <= 0 || result.MaxNh3MgL <= 0 || result.MaxNo2MgL < 0 {
+		t.Fatalf("expected valid max gas/nitrogen metrics, got co2=%v nh3=%v no2=%v", result.MaxCo2MgL, result.MaxNh3MgL, result.MaxNo2MgL)
+	}
+	if result.FinalFcr < 0 {
+		t.Fatalf("expected non-negative FinalFcr, got %v", result.FinalFcr)
+	}
+}

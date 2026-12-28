@@ -15,6 +15,13 @@ type RunResult struct {
 	FinalBiomassKg        float64
 	FailureReason         string
 	FinalSurvivalPct      float64
+	FinalFcr              float64
+	MinOdMgL              float64
+	MaxNh3MgL             float64
+	MaxCo2MgL             float64
+	MaxNo2MgL             float64
+	TotalAlertsCount      int
+	CriticalAlertsCount   int
 }
 
 // RunInput concentra os parâmetros mínimos para executar uma simulação em ticks.
@@ -27,6 +34,7 @@ type RunInput struct {
 	DurationSimulatedMinutes int
 	SpeedMultiplier          int
 	Sink                     EventSink
+	Deduplicator             AlertDeduplicator
 	OnStarted                func(runID string)
 	OnCompleted              func(result RunResult)
 	TotalSystemVolumeM3      float64
@@ -128,27 +136,47 @@ func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 		params:      DefaultBiologyParams(),
 		state:       state,
 		faults:      NewFaultTracker(input.ScheduledFaults),
+		alerts:      NewAlertEvaluator(),
 		lastBiomass: state.BiomassKg,
+		minOdMgL:    state.OdMgL,
+		maxNh3MgL:   state.Nh3MgL,
+		maxCo2MgL:   state.Co2MgL,
+		maxNo2MgL:   state.No2MgL,
 		minute:      1,
 	}
 	actor.runLoop()
 }
 
 type runActor struct {
-	ctx         context.Context
-	input       RunInput
-	cmdCh       <-chan RunCommand
-	ticker      *time.Ticker
-	speed       int
-	duration    int
-	params      BiologyParams
-	state       SimulationState
-	faults      *FaultTracker
-	lastBiomass float64
-	paused      bool
-	fastForward bool
-	minute      int
+	ctx                 context.Context
+	input               RunInput
+	cmdCh               <-chan RunCommand
+	ticker              *time.Ticker
+	speed               int
+	duration            int
+	params              BiologyParams
+	state               SimulationState
+	faults              *FaultTracker
+	alerts              *AlertEvaluator
+	lastBiomass         float64
+	minOdMgL            float64
+	maxNh3MgL           float64
+	maxCo2MgL           float64
+	maxNo2MgL           float64
+	totalAlertsCount    int
+	criticalAlertsCount int
+	telemetryBuffer     []TelemetryPointData
+	batchStartedAt      time.Time
+	paused              bool
+	fastForward         bool
+	minute              int
 }
+
+const (
+	normalBatchSize      = 10
+	fastForwardBatchSize = 60
+	batchMaxWait         = 500 * time.Millisecond
+)
 
 func (a *runActor) runLoop() {
 	for a.minute <= a.duration {
@@ -171,13 +199,7 @@ func (a *runActor) runLoop() {
 	}
 
 	log.Printf("[run=%s] Simulação concluída", a.input.RunID)
-	emitCompleted(a.ctx, a.input, RunResult{
-		RunID:                 a.input.RunID,
-		FinalStatus:           "COMPLETED",
-		TotalSimulatedMinutes: a.duration,
-		FinalBiomassKg:        a.lastBiomass,
-		FinalSurvivalPct:      a.state.SurvivalPct,
-	})
+	a.completeRun("COMPLETED", a.duration, "")
 }
 
 func (a *runActor) waitWhilePaused() bool {
@@ -237,13 +259,7 @@ func (a *runActor) stepNormal() bool {
 
 func (a *runActor) notifyStopped(completedMinutes int) {
 	log.Printf("[run=%s] Simulação cancelada no minuto %d", a.input.RunID, completedMinutes+1)
-	emitCompleted(a.ctx, a.input, RunResult{
-		RunID:                 a.input.RunID,
-		FinalStatus:           "STOPPED",
-		TotalSimulatedMinutes: completedMinutes,
-		FinalBiomassKg:        a.lastBiomass,
-		FinalSurvivalPct:      a.state.SurvivalPct,
-	})
+	a.completeRun("STOPPED", completedMinutes, "")
 }
 
 func (a *runActor) handleCommand(cmd RunCommand, completedMinutes int) bool {
@@ -276,10 +292,12 @@ func (a *runActor) handleControl(cmd RunCommand, completedMinutes int) (shouldSt
 
 	switch cmd.Action {
 	case "PAUSE":
+		a.flushTelemetry()
 		a.paused = true
 	case "RESUME":
 		a.paused = false
 	case "SET_SPEED":
+		a.flushTelemetry()
 		a.speed = clampSpeed(cmd.SpeedMultiplier)
 		a.ticker.Reset(tickIntervalFor(a.speed))
 	case "FAST_FORWARD":
@@ -320,17 +338,14 @@ func (a *runActor) stepMinute(minute int) bool {
 
 	a.state = StepMinute(a.state, a.input, a.params, extraFeedKg)
 	a.lastBiomass = a.state.BiomassKg
+	a.updateSummaryExtremes()
+	a.recordTelemetryPoint(minute)
+	a.processAlerts(minute)
+
 	density, err := CalculateDensityKgM3(a.lastBiomass, a.input.TankVolumeM3)
 	if err != nil {
 		log.Printf("[run=%s] Erro no cálculo de densidade: %v", a.input.RunID, err)
-		emitCompleted(a.ctx, a.input, RunResult{
-			RunID:                 a.input.RunID,
-			FinalStatus:           "FAILED",
-			TotalSimulatedMinutes: minute - 1,
-			FinalBiomassKg:        a.lastBiomass,
-			FinalSurvivalPct:      a.state.SurvivalPct,
-			FailureReason:         err.Error(),
-		})
+		a.completeRun("FAILED", minute-1, err.Error())
 		return false
 	}
 	dailyFeed := CalculateDailyFeedAmountKg(a.lastBiomass, a.input.DailyFeedRatePercent)
@@ -340,4 +355,109 @@ func (a *runActor) stepMinute(minute int) bool {
 			a.input.RunID, minute, a.duration, a.lastBiomass, density, dailyFeed)
 	}
 	return true
+}
+
+func (a *runActor) completeRun(status string, completedMinutes int, failureReason string) {
+	a.flushTelemetry()
+	emitCompleted(a.ctx, a.input, RunResult{
+		RunID:                 a.input.RunID,
+		FinalStatus:           status,
+		TotalSimulatedMinutes: completedMinutes,
+		FinalBiomassKg:        a.lastBiomass,
+		FailureReason:         failureReason,
+		FinalSurvivalPct:      a.state.SurvivalPct,
+		FinalFcr:              a.state.Fcr,
+		MinOdMgL:              a.minOdMgL,
+		MaxNh3MgL:             a.maxNh3MgL,
+		MaxCo2MgL:             a.maxCo2MgL,
+		MaxNo2MgL:             a.maxNo2MgL,
+		TotalAlertsCount:      a.totalAlertsCount,
+		CriticalAlertsCount:   a.criticalAlertsCount,
+	})
+}
+
+func (a *runActor) updateSummaryExtremes() {
+	if a.state.OdMgL < a.minOdMgL {
+		a.minOdMgL = a.state.OdMgL
+	}
+	if a.state.Nh3MgL > a.maxNh3MgL {
+		a.maxNh3MgL = a.state.Nh3MgL
+	}
+	if a.state.Co2MgL > a.maxCo2MgL {
+		a.maxCo2MgL = a.state.Co2MgL
+	}
+	if a.state.No2MgL > a.maxNo2MgL {
+		a.maxNo2MgL = a.state.No2MgL
+	}
+}
+
+func (a *runActor) recordTelemetryPoint(minute int) {
+	point := TelemetryPointData{
+		SimulatedMinute:    minute,
+		OdMgL:              a.state.OdMgL,
+		OdSatPct:           a.state.OdSatPct,
+		TempC:              a.state.TempC,
+		Ph:                 a.state.Ph,
+		TanMgL:             a.state.TanMgL,
+		Nh3MgL:             a.state.Nh3MgL,
+		No2MgL:             a.state.No2MgL,
+		Co2MgL:             a.state.Co2MgL,
+		AlkalinityMgLCaCO3: a.state.AlkalinityMgLCaCO3,
+		LivingFishCount:    a.state.LivingFishCount,
+		AvgWeightGrams:     a.state.AvgWeightGrams,
+		BiomassKg:          a.state.BiomassKg,
+		SurvivalPct:        a.state.SurvivalPct,
+		Fcr:                a.state.Fcr,
+		CumulativeFeedKg:   a.state.CumulativeFeedKg,
+	}
+	if len(a.telemetryBuffer) == 0 {
+		a.batchStartedAt = time.Now()
+	}
+	a.telemetryBuffer = append(a.telemetryBuffer, point)
+
+	limit := normalBatchSize
+	if a.fastForward {
+		limit = fastForwardBatchSize
+	}
+	if len(a.telemetryBuffer) >= limit || (!a.fastForward && time.Since(a.batchStartedAt) >= batchMaxWait) {
+		a.flushTelemetry()
+	}
+}
+
+func (a *runActor) flushTelemetry() {
+	if len(a.telemetryBuffer) == 0 {
+		return
+	}
+	points := a.telemetryBuffer
+	a.telemetryBuffer = nil
+	a.batchStartedAt = time.Time{}
+
+	if a.input.Sink != nil {
+		_ = a.input.Sink.PublishTelemetryBatch(context.WithoutCancel(a.ctx), TelemetryBatchData{
+			RunID:           a.input.RunID,
+			SpeedMultiplier: float64(a.speed),
+			Points:          points,
+		})
+	}
+}
+
+func (a *runActor) processAlerts(minute int) {
+	alerts := a.alerts.Evaluate(a.input.RunID, minute, a.state)
+	for _, alert := range alerts {
+		if a.input.Deduplicator != nil {
+			shouldEmit, err := a.input.Deduplicator.ShouldEmit(a.ctx, a.input.RunID, alert.AlertType, alert.Severity)
+			if err != nil {
+				log.Printf("[run=%s] Erro ao verificar deduplicação de alerta (%s): %v", a.input.RunID, alert.AlertType, err)
+			} else if !shouldEmit {
+				continue
+			}
+		}
+		if a.input.Sink != nil {
+			_ = a.input.Sink.PublishAlert(context.WithoutCancel(a.ctx), alert)
+		}
+		a.totalAlertsCount++
+		if alert.Severity == "CRITICAL" {
+			a.criticalAlertsCount++
+		}
+	}
 }
