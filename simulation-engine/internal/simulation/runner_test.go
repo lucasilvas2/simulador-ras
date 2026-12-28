@@ -104,3 +104,46 @@ func TestRun_InvalidTankVolume(t *testing.T) {
 		t.Fatalf("esperava FailureReason='Tank volume must be greater than zero.', obtido '%s'", result.FailureReason)
 	}
 }
+
+func TestRunWithCommands_PauseResumeAndStop(t *testing.T) {
+	sink := &fakeEventSink{}
+	mgr := NewRunManager()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	err := mgr.Start(ctx, RunInput{
+		RunID:                    "run-control",
+		FishCount:                100,
+		AvgWeightGrams:           500,
+		TankVolumeM3:             10,
+		DailyFeedRatePercent:     3,
+		DurationSimulatedMinutes: 100,
+		SpeedMultiplier:          10,
+		Sink:                     sink,
+	})
+
+	if err != nil {
+		t.Fatalf("unexpected start error: %v", err)
+	}
+
+	if err := mgr.Dispatch(ctx, "run-control", RunCommand{Kind: "CONTROL", Action: "PAUSE"}); err != nil {
+		t.Fatalf("pause failed: %v", err)
+	}
+	if err := mgr.Dispatch(ctx, "run-control", RunCommand{Kind: "CONTROL", Action: "SET_SPEED", SpeedMultiplier: 5}); err != nil {
+		t.Fatalf("set_speed while paused failed: %v", err)
+	}
+	if err := mgr.Dispatch(ctx, "run-control", RunCommand{Kind: "CONTROL", Action: "RESUME"}); err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if err := mgr.Dispatch(ctx, "run-control", RunCommand{Kind: "CONTROL", Action: "STOP"}); err != nil {
+		t.Fatalf("stop failed: %v", err)
+	}
+	mgr.Wait()
+
+	if len(sink.completed) != 1 || sink.completed[0].FinalStatus != "STOPPED" {
+		t.Fatalf("expected STOPPED completion, got %+v", sink.completed)
+	}
+	if len(sink.eventsApplied) < 4 {
+		t.Fatalf("expected RUN_STARTED + PAUSE + SET_SPEED + RESUME + STOP events, got %d", len(sink.eventsApplied))
+	}
+}

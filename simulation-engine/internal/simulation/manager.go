@@ -36,6 +36,11 @@ func NewRunManager() *RunManager {
 	}
 }
 
+// Start registra e inicia uma nova execucao usando RunWithCommands.
+func (m *RunManager) Start(ctx context.Context, input RunInput) error {
+	return m.StartWithRunner(ctx, input, RunWithCommands)
+}
+
 // StartWithRunner inicia uma nova execucao com o runner fornecido
 func (m *RunManager) StartWithRunner(ctx context.Context, input RunInput, runner RunnerFunc) error {
 	m.mu.Lock()
