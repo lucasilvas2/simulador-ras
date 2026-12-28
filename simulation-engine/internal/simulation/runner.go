@@ -28,6 +28,15 @@ type RunInput struct {
 	Sink                     EventSink
 	OnStarted                func(runID string)
 	OnCompleted              func(result RunResult)
+	TotalSystemVolumeM3      float64
+	AerationCapacity         float64
+	RecirculationFlowM3h     float64
+	FreshWaterFlowM3h        float64
+	WaterTempCelsius         float64
+	PH                       float64
+	AlkalinityMgLCaCO3       float64
+	FeedMealsPerDay          int
+	ProteinPercent           float64
 }
 
 const maxSpeedMultiplier = 1_000_000
