@@ -156,3 +156,46 @@ func TestGoldenBiologicalFormulas(t *testing.T) {
 		t.Fatalf("expected NH3 at pH 8 (%v) > pH 7 (%v)", nh3High, nh3Low)
 	}
 }
+
+func TestStepMinute_StableVsAerationOff(t *testing.T) {
+	input := RunInput{
+		RunID:                "bio-test",
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+
+	// Estável por 60 min
+	stable := NewInitialState(input)
+	for m := 1; m <= 60; m++ {
+		stable = StepMinute(stable, input, params, 0)
+	}
+	if stable.OdMgL < 5.0 {
+		t.Fatalf("expected stable OD >= 5.0, got %.2f", stable.OdMgL)
+	}
+
+	// Sem aeração por 180 min -> queda severa de OD e aumento de CO2/TAN
+	outage := NewInitialState(input)
+	outage.AerationActive = false
+	outage.RecirculationActive = false
+	for m := 1; m <= 180; m++ {
+		outage = StepMinute(outage, input, params, 0)
+	}
+	if outage.OdMgL >= 3.0 {
+		t.Fatalf("expected hypoxic OD < 3.0 during outage, got %.2f", outage.OdMgL)
+	}
+	if outage.Co2MgL <= stable.Co2MgL {
+		t.Fatalf("expected CO2 to rise during outage: outage=%.2f stable=%.2f", outage.Co2MgL, stable.Co2MgL)
+	}
+}

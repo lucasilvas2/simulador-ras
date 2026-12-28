@@ -98,3 +98,199 @@ func CalculateNH3MgL(tanMgL, ph, tempC float64) float64 {
 	fraction := 1.0 / (1.0 + math.Pow(10, pka-ph))
 	return tanMgL * fraction
 }
+
+type SimulationState struct {
+	InitialFishCount    int
+	LivingFishCount     int
+	AvgWeightGrams      float64
+	InitialBiomassKg    float64
+	BiomassKg           float64
+	SurvivalPct         float64
+	CumulativeFeedKg    float64
+	Fcr                 float64
+	OdMgL               float64
+	OdSatPct            float64
+	TempC               float64
+	Ph                  float64
+	AlkalinityMgLCaCO3  float64
+	TanMgL              float64
+	Nh3MgL              float64
+	No2MgL              float64
+	Co2MgL              float64
+	AerationActive      bool
+	RecirculationActive bool
+	BiofilterEfficiency float64
+	UneatenFeedKg       float64
+	mortalityRemainder  float64
+}
+
+func NewInitialState(input RunInput) SimulationState {
+	initialBiomass := CalculateBiomassKg(input.FishCount, input.AvgWeightGrams)
+
+	tempC := input.WaterTempCelsius
+	if tempC <= 0 {
+		tempC = 27.0
+	}
+
+	ph := input.PH
+	if ph <= 0 {
+		ph = 7.2
+	}
+
+	alkalinity := input.AlkalinityMgLCaCO3
+	if alkalinity <= 0 {
+		alkalinity = 90.0
+	}
+
+	odSat := CalculateSaturationODMgL(tempC)
+	initialOD := odSat * 0.90 // começa a 90% da saturação
+
+	return SimulationState{
+		InitialFishCount:    input.FishCount,
+		LivingFishCount:     input.FishCount,
+		AvgWeightGrams:      input.AvgWeightGrams,
+		InitialBiomassKg:    initialBiomass,
+		BiomassKg:           initialBiomass,
+		SurvivalPct:         100.0,
+		OdMgL:               initialOD,
+		OdSatPct:            90.0,
+		TempC:               tempC,
+		Ph:                  ph,
+		AlkalinityMgLCaCO3:  alkalinity,
+		Co2MgL:              2.0,
+		AerationActive:      true,
+		RecirculationActive: true,
+		BiofilterEfficiency: 1.0,
+	}
+}
+
+func StepMinute(state SimulationState, input RunInput, params BiologyParams, extraFeedKg float64) SimulationState {
+	volM3 := input.TotalSystemVolumeM3
+	if volM3 <= 0 {
+		volM3 = input.TankVolumeM3
+	}
+	if volM3 <= 0 {
+		volM3 = 1.0
+	}
+	volL := volM3 * 1000.0
+
+	// 2. Alimentação e Crescimento
+	plannedFeedMin := CalculateDailyFeedAmountKg(state.BiomassKg, input.DailyFeedRatePercent) / 1440.0
+	consumedFeed := plannedFeedMin
+	if state.OdMgL < 3.0 {
+		// Em hipóxia, o peixe para de comer e a ração ofertada vira sobra
+		consumedFeed = 0
+		state.UneatenFeedKg += plannedFeedMin
+	}
+	state.UneatenFeedKg += extraFeedKg
+	state.CumulativeFeedKg += plannedFeedMin + extraFeedKg
+
+	tempFactor := 1.0
+	if state.TempC < 26.0 || state.TempC > 30.0 {
+		tempFactor = math.Max(0.2, 1.0-0.1*math.Abs(state.TempC-28.0))
+	}
+	odFactor := 1.0
+	if state.OdMgL < 3.0 {
+		odFactor = 0.0
+	} else if state.OdMgL < 5.0 {
+		odFactor = 0.5
+	}
+	if params.BaseFCR > 0 {
+		rDay := (input.DailyFeedRatePercent / 100.0) / params.BaseFCR
+		state.AvgWeightGrams *= 1.0 + (rDay/1440.0)*tempFactor*odFactor
+	}
+
+	// Decomposição gradual da ração não consumida (gera DBO e TAN)
+	uneatenDecayKg := state.UneatenFeedKg * 0.05
+	state.UneatenFeedKg -= uneatenDecayKg
+
+	// 3. Ciclo do Nitrogênio (TAN -> NO2 -> NO3 e NH3)
+	tanProdKgMin := (CalculateTANProductionKgDay(consumedFeed*1440.0, input.ProteinPercent, params) +
+		CalculateTANProductionKgDay(uneatenDecayKg*1440.0, input.ProteinPercent, params)) / 1440.0
+	tanAddedMgL := (tanProdKgMin * 1e6) / volL
+
+	freshRateMin := (input.FreshWaterFlowM3h / 60.0) / volM3
+	biofilterPassRate := 0.0
+	if state.RecirculationActive {
+		biofilterPassRate = ((input.RecirculationFlowM3h / 60.0) / volM3) * state.BiofilterEfficiency
+	}
+
+	tanOxidizedMgL := state.TanMgL * math.Min(biofilterPassRate, 0.90)
+	state.TanMgL = math.Max(0, state.TanMgL+tanAddedMgL-tanOxidizedMgL-state.TanMgL*freshRateMin)
+
+	no2OxidizedMgL := state.No2MgL * math.Min(biofilterPassRate*1.2, 0.95)
+	state.No2MgL = math.Max(0, state.No2MgL+tanOxidizedMgL-no2OxidizedMgL-state.No2MgL*freshRateMin)
+
+	state.Nh3MgL = CalculateNH3MgL(state.TanMgL, state.Ph, state.TempC)
+
+	// 4. Balanço de Oxigênio Dissolvido (OD)
+	odSat := CalculateSaturationODMgL(state.TempC)
+	// Mesmo sem comer em hipóxia, o peixe mantém respiração basal (~30% da demanda normal)
+	effectiveFeedForO2 := math.Max(consumedFeed, plannedFeedMin*0.30)
+	o2FishKg := effectiveFeedForO2 * params.FishO2ConsumptionKgPerKgFeed
+	o2BiofilterKg := ((tanOxidizedMgL * volL) / 1e6) * params.BiofilterO2PerKgTAN
+	o2BodKg := uneatenDecayKg * 1.0
+	o2ConsumedMgL := ((o2FishKg + o2BiofilterKg + o2BodKg) * 1e6) / volL
+
+	o2AerationMgL := 0.0
+	if state.AerationActive {
+		o2AerationMgL = 0.25 * input.AerationCapacity * (odSat - state.OdMgL)
+	}
+	o2FreshMgL := freshRateMin * (odSat - state.OdMgL)
+
+	state.OdMgL = math.Max(0, math.Min(odSat, state.OdMgL-o2ConsumedMgL+o2AerationMgL+o2FreshMgL))
+	if odSat > 0 {
+		state.OdSatPct = (state.OdMgL / odSat) * 100.0
+	}
+
+	// 5. CO2 e pH (tamponado pela alcalinidade)
+	o2FishMgL := (o2FishKg * 1e6) / volL
+	co2ProducedMgL := o2FishMgL * 1.24
+	degasRate := freshRateMin
+	if state.AerationActive {
+		degasRate += 0.20 * input.AerationCapacity
+	}
+	if state.RecirculationActive {
+		degasRate += 0.05
+	}
+	state.Co2MgL = math.Max(0.5, state.Co2MgL+co2ProducedMgL-degasRate*(state.Co2MgL-2.0))
+
+	basePH := input.PH
+	if basePH <= 0 {
+		basePH = 7.2
+	}
+	alkFactor := math.Max(state.AlkalinityMgLCaCO3/50.0, 0.5)
+	targetPH := basePH - 0.02*(state.Co2MgL-2.0)/alkFactor
+	state.Ph = math.Max(5.5, math.Min(9.0, targetPH))
+
+	// 6. Mortalidade, Biomassa, Sobrevivência e FCR
+	mortRate := 0.0
+	if state.OdMgL < 3.0 {
+		mortRate += 0.002
+	}
+	if state.Nh3MgL > 0.02 {
+		mortRate += 0.001
+	}
+	if state.No2MgL > 2.0 {
+		mortRate += 0.0005
+	}
+	if mortRate > 0 && state.LivingFishCount > 0 {
+		state.mortalityRemainder += float64(state.LivingFishCount) * mortRate
+		deaths := int(state.mortalityRemainder)
+		if deaths > 0 {
+			if deaths > state.LivingFishCount {
+				deaths = state.LivingFishCount
+			}
+			state.LivingFishCount -= deaths
+			state.mortalityRemainder -= float64(deaths)
+		}
+	}
+
+	state.BiomassKg = CalculateBiomassKg(state.LivingFishCount, state.AvgWeightGrams)
+	if state.InitialFishCount > 0 {
+		state.SurvivalPct = (float64(state.LivingFishCount) / float64(state.InitialFishCount)) * 100.0
+	}
+	state.Fcr = CalculateFCR(state.CumulativeFeedKg, state.InitialBiomassKg, state.BiomassKg)
+
+	return state
+}
