@@ -1,12 +1,19 @@
 package com.ras.simulator.core.infrastructure.config;
 
+import com.ras.simulator.core.application.usecase.CompareRunsUseCase;
+import com.ras.simulator.core.application.usecase.ControlRunUseCase;
+import com.ras.simulator.core.application.usecase.CreateAndStartRunUseCase;
+import com.ras.simulator.core.application.usecase.GetRunSnapshotUseCase;
 import com.ras.simulator.core.application.usecase.HandleEngineEventsUseCase;
+import com.ras.simulator.core.application.usecase.InterveneRunUseCase;
 import com.ras.simulator.core.application.usecase.ListPresetsUseCase;
+import com.ras.simulator.core.application.usecase.ListRunsUseCase;
 import com.ras.simulator.core.application.usecase.ListTanksUseCase;
 import com.ras.simulator.core.domain.model.RunAlert;
 import com.ras.simulator.core.domain.model.RunEvent;
 import com.ras.simulator.core.domain.model.TelemetryPoint;
 import com.ras.simulator.core.domain.port.AlertRepository;
+import com.ras.simulator.core.domain.port.CommandPublisher;
 import com.ras.simulator.core.domain.port.EventRepository;
 import com.ras.simulator.core.domain.port.PresetRepository;
 import com.ras.simulator.core.domain.port.RunRepository;
@@ -34,6 +41,59 @@ public class UseCaseConfig {
     @Bean
     public ListPresetsUseCase listPresetsUseCase(PresetRepository presetRepository) {
         return new ListPresetsUseCase(presetRepository);
+    }
+
+    @Bean
+    public CreateAndStartRunUseCase createAndStartRunUseCase(
+            TankRepository tankRepository,
+            PresetRepository presetRepository,
+            RunRepository runRepository,
+            CommandPublisher commandPublisher
+    ) {
+        return new CreateAndStartRunUseCase(tankRepository, presetRepository, runRepository, commandPublisher);
+    }
+
+    @Bean
+    public ControlRunUseCase controlRunUseCase(
+            RunRepository runRepository,
+            CommandPublisher commandPublisher
+    ) {
+        return new ControlRunUseCase(runRepository, commandPublisher);
+    }
+
+    @Bean
+    public InterveneRunUseCase interveneRunUseCase(
+            RunRepository runRepository,
+            CommandPublisher commandPublisher
+    ) {
+        return new InterveneRunUseCase(runRepository, commandPublisher);
+    }
+
+    @Bean
+    public GetRunSnapshotUseCase getRunSnapshotUseCase(
+            RunRepository runRepository,
+            TankRepository tankRepository,
+            TelemetryRepository telemetryRepository,
+            EventRepository eventRepository,
+            AlertRepository alertRepository
+    ) {
+        return new GetRunSnapshotUseCase(
+                runRepository,
+                tankRepository,
+                telemetryRepository,
+                eventRepository,
+                alertRepository
+        );
+    }
+
+    @Bean
+    public ListRunsUseCase listRunsUseCase(RunRepository runRepository) {
+        return new ListRunsUseCase(runRepository);
+    }
+
+    @Bean
+    public CompareRunsUseCase compareRunsUseCase(RunRepository runRepository) {
+        return new CompareRunsUseCase(runRepository);
     }
 
     @Bean
