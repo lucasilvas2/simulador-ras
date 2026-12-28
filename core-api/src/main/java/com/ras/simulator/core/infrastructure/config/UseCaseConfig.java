@@ -1,0 +1,68 @@
+package com.ras.simulator.core.infrastructure.config;
+
+import com.ras.simulator.core.application.usecase.HandleEngineEventsUseCase;
+import com.ras.simulator.core.domain.model.RunAlert;
+import com.ras.simulator.core.domain.model.RunEvent;
+import com.ras.simulator.core.domain.model.TelemetryPoint;
+import com.ras.simulator.core.domain.port.AlertRepository;
+import com.ras.simulator.core.domain.port.EventRepository;
+import com.ras.simulator.core.domain.port.RunRepository;
+import com.ras.simulator.core.domain.port.StreamPublisher;
+import com.ras.simulator.core.domain.port.TelemetryRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Configuração dos casos de uso da camada de aplicação expostos como beans Spring.
+ */
+@Configuration
+public class UseCaseConfig {
+
+    @Bean
+    public HandleEngineEventsUseCase handleEngineEventsUseCase(
+            RunRepository runRepository,
+            TelemetryRepository telemetryRepository,
+            AlertRepository alertRepository,
+            EventRepository eventRepository,
+            ObjectProvider<StreamPublisher> streamPublisherProvider
+    ) {
+        StreamPublisher streamPublisher = streamPublisherProvider.getIfAvailable(NoOpStreamPublisher::new);
+        return new HandleEngineEventsUseCase(
+                runRepository,
+                telemetryRepository,
+                alertRepository,
+                eventRepository,
+                streamPublisher
+        );
+    }
+
+    /**
+     * Implementação no-op usada antes da disponibilização do {@code SseStreamRegistry}.
+     */
+    private static final class NoOpStreamPublisher implements StreamPublisher {
+
+        @Override
+        public void publishTelemetry(UUID runId, List<TelemetryPoint> points) {
+            // Sem ação até que o adaptador SSE esteja registrado.
+        }
+
+        @Override
+        public void publishAlert(UUID runId, RunAlert alert) {
+            // Sem ação até que o adaptador SSE esteja registrado.
+        }
+
+        @Override
+        public void publishEventApplied(UUID runId, RunEvent event) {
+            // Sem ação até que o adaptador SSE esteja registrado.
+        }
+
+        @Override
+        public void completeRun(UUID runId, int totalSimulatedMinutes) {
+            // Sem ação até que o adaptador SSE esteja registrado.
+        }
+    }
+}
