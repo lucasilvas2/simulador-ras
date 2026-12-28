@@ -147,3 +147,59 @@ func TestRunWithCommands_PauseResumeAndStop(t *testing.T) {
 		t.Fatalf("expected RUN_STARTED + PAUSE + SET_SPEED + RESUME + STOP events, got %d", len(sink.eventsApplied))
 	}
 }
+
+func TestRunner_IntegratesBiologyAndFaults(t *testing.T) {
+	sink := &fakeEventSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var result RunResult
+	Run(ctx, RunInput{
+		RunID:                    "run-bio-faults",
+		FishCount:                1000,
+		AvgWeightGrams:           600,
+		TankVolumeM3:             10,
+		TotalSystemVolumeM3:      13.33,
+		AerationCapacity:         1.0,
+		RecirculationFlowM3h:     13.33,
+		FreshWaterFlowM3h:        0.1889,
+		WaterTempCelsius:         27.0,
+		PH:                       7.2,
+		AlkalinityMgLCaCO3:       90.0,
+		DailyFeedRatePercent:     3.0,
+		FeedMealsPerDay:          4,
+		ProteinPercent:           28.0,
+		DurationSimulatedMinutes: 15,
+		SpeedMultiplier:          1_000_000,
+		Sink:                     sink,
+		ScheduledFaults: []ScheduledFaultInput{
+			{FaultEventID: "f-aeration", Type: "AERATION_OFF", StartMinute: 3, DurationMinutes: 5},
+		},
+		OnCompleted: func(res RunResult) {
+			result = res
+		},
+	})
+
+	if result.FinalStatus != "COMPLETED" {
+		t.Fatalf("expected COMPLETED, got %s", result.FinalStatus)
+	}
+	if result.FinalBiomassKg <= 0 {
+		t.Fatalf("expected FinalBiomassKg > 0, got %v", result.FinalBiomassKg)
+	}
+	if result.FinalSurvivalPct <= 0 || result.FinalSurvivalPct > 100 {
+		t.Fatalf("unexpected FinalSurvivalPct: %v", result.FinalSurvivalPct)
+	}
+
+	var sawStarted, sawEnded bool
+	for _, ev := range sink.eventsApplied {
+		if ev.Kind == "FAULT_STARTED" {
+			sawStarted = true
+		}
+		if ev.Kind == "FAULT_ENDED" {
+			sawEnded = true
+		}
+	}
+	if !sawStarted || !sawEnded {
+		t.Fatalf("expected FAULT_STARTED and FAULT_ENDED, got %+v", sink.eventsApplied)
+	}
+}

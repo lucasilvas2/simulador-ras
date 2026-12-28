@@ -14,6 +14,7 @@ type RunResult struct {
 	TotalSimulatedMinutes int
 	FinalBiomassKg        float64
 	FailureReason         string
+	FinalSurvivalPct      float64
 }
 
 // RunInput concentra os parâmetros mínimos para executar uma simulação em ticks.
@@ -37,6 +38,7 @@ type RunInput struct {
 	AlkalinityMgLCaCO3       float64
 	FeedMealsPerDay          int
 	ProteinPercent           float64
+	ScheduledFaults          []ScheduledFaultInput
 }
 
 const maxSpeedMultiplier = 1_000_000
@@ -83,7 +85,6 @@ func Run(ctx context.Context, input RunInput) {
 // RunWithCommands executa o ator de simulação suportando comandos de controle em tempo real.
 func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunCommand) {
 	speed := clampSpeed(input.SpeedMultiplier)
-
 	duration := input.DurationSimulatedMinutes
 	if duration <= 0 {
 		duration = 1
@@ -116,145 +117,227 @@ func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 		Status:          "APPLIED",
 	})
 
-	lastBiomass := CalculateBiomassKg(input.FishCount, input.AvgWeightGrams)
-	paused := false
-	fastForward := false
-
-	notifyStopped := func(completedMinutes int) {
-		log.Printf("[run=%s] Simulação cancelada no minuto %d", input.RunID, completedMinutes+1)
-		emitCompleted(ctx, input, RunResult{
-			RunID:                 input.RunID,
-			FinalStatus:           "STOPPED",
-			TotalSimulatedMinutes: completedMinutes,
-			FinalBiomassKg:        lastBiomass,
-		})
+	state := NewInitialState(input)
+	actor := &runActor{
+		ctx:         ctx,
+		input:       input,
+		cmdCh:       cmdCh,
+		ticker:      ticker,
+		speed:       speed,
+		duration:    duration,
+		params:      DefaultBiologyParams(),
+		state:       state,
+		faults:      NewFaultTracker(input.ScheduledFaults),
+		lastBiomass: state.BiomassKg,
+		minute:      1,
 	}
+	actor.runLoop()
+}
 
-	handleCommand := func(cmd RunCommand, completedMinutes int) (shouldStop bool) {
-		var replyErr error
-		status := "APPLIED"
-		var reason *string
+type runActor struct {
+	ctx         context.Context
+	input       RunInput
+	cmdCh       <-chan RunCommand
+	ticker      *time.Ticker
+	speed       int
+	duration    int
+	params      BiologyParams
+	state       SimulationState
+	faults      *FaultTracker
+	lastBiomass float64
+	paused      bool
+	fastForward bool
+	minute      int
+}
 
-		switch cmd.Action {
-		case "PAUSE":
-			paused = true
-		case "RESUME":
-			paused = false
-		case "SET_SPEED":
-			speed = clampSpeed(cmd.SpeedMultiplier)
-			ticker.Reset(tickIntervalFor(speed))
-		case "FAST_FORWARD":
-			fastForward = true
-			paused = false
-		case "STOP":
-			shouldStop = true
-		default:
-			status = "REJECTED"
-			msg := "unsupported command action"
-			reason = &msg
-			replyErr = errors.New(msg)
-		}
-
-		emitEventApplied(ctx, input, EventAppliedData{
-			RunId:           input.RunID,
-			SimulateMinutes: completedMinutes,
-			Kind:            cmd.Kind,
-			Action:          cmd.Action,
-			TargetEventID:   cmd.TargetEventID,
-			Status:          status,
-			Reason:          reason,
-		})
-		if cmd.ReplyCh != nil {
-			cmd.ReplyCh <- replyErr
-		}
-		return shouldStop
-	}
-
-	stepMinute := func(minute int) bool {
-		lastBiomass = CalculateBiomassKg(input.FishCount, input.AvgWeightGrams)
-		density, err := CalculateDensityKgM3(lastBiomass, input.TankVolumeM3)
-		if err != nil {
-			log.Printf("[run=%s] Erro no cálculo de densidade: %v", input.RunID, err)
-			emitCompleted(ctx, input, RunResult{
-				RunID:                 input.RunID,
-				FinalStatus:           "FAILED",
-				TotalSimulatedMinutes: minute - 1,
-				FinalBiomassKg:        lastBiomass,
-				FailureReason:         err.Error(),
-			})
-			return false
-		}
-		dailyFeed := CalculateDailyFeedAmountKg(lastBiomass, input.DailyFeedRatePercent)
-
-		if speed <= 10 || minute == 1 || minute == duration || minute%100 == 0 {
-			log.Printf("[run=%s] min=%d/%d | biomassa=%.2fkg | densidade=%.2fkg/m3 | ração=%.2fkg/dia",
-				input.RunID, minute, duration, lastBiomass, density, dailyFeed)
-		}
-		return true
-	}
-
-	minute := 1
-	for minute <= duration {
-		if ctx.Err() != nil {
-			notifyStopped(minute - 1)
+func (a *runActor) runLoop() {
+	for a.minute <= a.duration {
+		if a.ctx.Err() != nil {
+			a.notifyStopped(a.minute - 1)
 			return
 		}
-
-		for paused {
-			select {
-			case <-ctx.Done():
-				notifyStopped(minute - 1)
-				return
-			case cmd := <-cmdCh:
-				if handleCommand(cmd, minute-1) {
-					notifyStopped(minute - 1)
-					return
-				}
-			}
+		if a.paused && !a.waitWhilePaused() {
+			return
 		}
-
-		if fastForward {
-			select {
-			case <-ctx.Done():
-				notifyStopped(minute - 1)
-				return
-			case cmd := <-cmdCh:
-				if handleCommand(cmd, minute-1) {
-					notifyStopped(minute - 1)
-					return
-				}
-				continue
-			default:
-			}
-			if !stepMinute(minute) {
+		if a.fastForward {
+			if !a.stepFastForward() {
 				return
 			}
-			minute++
 			continue
 		}
-
-		select {
-		case <-ctx.Done():
-			notifyStopped(minute - 1)
+		if !a.stepNormal() {
 			return
-		case cmd := <-cmdCh:
-			if handleCommand(cmd, minute-1) {
-				notifyStopped(minute - 1)
-				return
-			}
-		case <-ticker.C:
-			if !stepMinute(minute) {
-				return
-			}
-			minute++
 		}
 	}
 
-	log.Printf("[run=%s] Simulação concluída", input.RunID)
-	emitCompleted(ctx, input, RunResult{
-		RunID:                 input.RunID,
+	log.Printf("[run=%s] Simulação concluída", a.input.RunID)
+	emitCompleted(a.ctx, a.input, RunResult{
+		RunID:                 a.input.RunID,
 		FinalStatus:           "COMPLETED",
-		TotalSimulatedMinutes: duration,
-		FinalBiomassKg:        lastBiomass,
+		TotalSimulatedMinutes: a.duration,
+		FinalBiomassKg:        a.lastBiomass,
+		FinalSurvivalPct:      a.state.SurvivalPct,
 	})
+}
+
+func (a *runActor) waitWhilePaused() bool {
+	for a.paused {
+		select {
+		case <-a.ctx.Done():
+			a.notifyStopped(a.minute - 1)
+			return false
+		case cmd := <-a.cmdCh:
+			if a.handleCommand(cmd, a.minute-1) {
+				a.notifyStopped(a.minute - 1)
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (a *runActor) stepFastForward() bool {
+	select {
+	case <-a.ctx.Done():
+		a.notifyStopped(a.minute - 1)
+		return false
+	case cmd := <-a.cmdCh:
+		if a.handleCommand(cmd, a.minute-1) {
+			a.notifyStopped(a.minute - 1)
+			return false
+		}
+		return true
+	default:
+	}
+	if !a.stepMinute(a.minute) {
+		return false
+	}
+	a.minute++
+	return true
+}
+
+func (a *runActor) stepNormal() bool {
+	select {
+	case <-a.ctx.Done():
+		a.notifyStopped(a.minute - 1)
+		return false
+	case cmd := <-a.cmdCh:
+		if a.handleCommand(cmd, a.minute-1) {
+			a.notifyStopped(a.minute - 1)
+			return false
+		}
+	case <-a.ticker.C:
+		if !a.stepMinute(a.minute) {
+			return false
+		}
+		a.minute++
+	}
+	return true
+}
+
+func (a *runActor) notifyStopped(completedMinutes int) {
+	log.Printf("[run=%s] Simulação cancelada no minuto %d", a.input.RunID, completedMinutes+1)
+	emitCompleted(a.ctx, a.input, RunResult{
+		RunID:                 a.input.RunID,
+		FinalStatus:           "STOPPED",
+		TotalSimulatedMinutes: completedMinutes,
+		FinalBiomassKg:        a.lastBiomass,
+		FinalSurvivalPct:      a.state.SurvivalPct,
+	})
+}
+
+func (a *runActor) handleCommand(cmd RunCommand, completedMinutes int) bool {
+	if cmd.Kind == "INTERVENE" {
+		a.handleIntervention(cmd, completedMinutes)
+		return false
+	}
+	return a.handleControl(cmd, completedMinutes)
+}
+
+func (a *runActor) handleIntervention(cmd RunCommand, completedMinutes int) {
+	var ev EventAppliedData
+	a.state, ev = a.faults.ApplyIntervention(completedMinutes, a.state, cmd)
+	ev.RunId = a.input.RunID
+	emitEventApplied(a.ctx, a.input, ev)
+
+	var replyErr error
+	if ev.Status == "REJECTED" && ev.Reason != nil {
+		replyErr = errors.New(*ev.Reason)
+	}
+	if cmd.ReplyCh != nil {
+		cmd.ReplyCh <- replyErr
+	}
+}
+
+func (a *runActor) handleControl(cmd RunCommand, completedMinutes int) (shouldStop bool) {
+	var replyErr error
+	status := "APPLIED"
+	var reason *string
+
+	switch cmd.Action {
+	case "PAUSE":
+		a.paused = true
+	case "RESUME":
+		a.paused = false
+	case "SET_SPEED":
+		a.speed = clampSpeed(cmd.SpeedMultiplier)
+		a.ticker.Reset(tickIntervalFor(a.speed))
+	case "FAST_FORWARD":
+		a.fastForward = true
+		a.paused = false
+	case "STOP":
+		shouldStop = true
+	default:
+		status = "REJECTED"
+		msg := "unsupported command action"
+		reason = &msg
+		replyErr = errors.New(msg)
+	}
+
+	emitEventApplied(a.ctx, a.input, EventAppliedData{
+		RunId:           a.input.RunID,
+		SimulateMinutes: completedMinutes,
+		Kind:            cmd.Kind,
+		Action:          cmd.Action,
+		TargetEventID:   cmd.TargetEventID,
+		Status:          status,
+		Reason:          reason,
+	})
+	if cmd.ReplyCh != nil {
+		cmd.ReplyCh <- replyErr
+	}
+	return shouldStop
+}
+
+func (a *runActor) stepMinute(minute int) bool {
+	var extraFeedKg float64
+	var faultEvents []EventAppliedData
+	a.state, extraFeedKg, faultEvents = a.faults.AdvanceMinute(minute, a.state)
+	for _, ev := range faultEvents {
+		ev.RunId = a.input.RunID
+		emitEventApplied(a.ctx, a.input, ev)
+	}
+
+	a.state = StepMinute(a.state, a.input, a.params, extraFeedKg)
+	a.lastBiomass = a.state.BiomassKg
+	density, err := CalculateDensityKgM3(a.lastBiomass, a.input.TankVolumeM3)
+	if err != nil {
+		log.Printf("[run=%s] Erro no cálculo de densidade: %v", a.input.RunID, err)
+		emitCompleted(a.ctx, a.input, RunResult{
+			RunID:                 a.input.RunID,
+			FinalStatus:           "FAILED",
+			TotalSimulatedMinutes: minute - 1,
+			FinalBiomassKg:        a.lastBiomass,
+			FinalSurvivalPct:      a.state.SurvivalPct,
+			FailureReason:         err.Error(),
+		})
+		return false
+	}
+	dailyFeed := CalculateDailyFeedAmountKg(a.lastBiomass, a.input.DailyFeedRatePercent)
+
+	if a.speed <= 10 || minute == 1 || minute == a.duration || minute%100 == 0 {
+		log.Printf("[run=%s] min=%d/%d | biomassa=%.2fkg | densidade=%.2fkg/m3 | ração=%.2fkg/dia",
+			a.input.RunID, minute, a.duration, a.lastBiomass, density, dailyFeed)
+	}
+	return true
 }
