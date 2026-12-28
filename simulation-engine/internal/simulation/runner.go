@@ -160,7 +160,7 @@ func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 			SimulateMinutes: completedMinutes,
 			Kind:            cmd.Kind,
 			Action:          cmd.Action,
-			TargetEventId:   cmd.TargetEventId,
+			TargetEventID:   cmd.TargetEventID,
 			Status:          status,
 			Reason:          reason,
 		})

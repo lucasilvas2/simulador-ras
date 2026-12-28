@@ -8,7 +8,7 @@ type EventAppliedData struct {
 	Kind            string
 	Status          string
 	Action          string
-	TargetEventId   *string
+	TargetEventID   *string
 	Reason          *string
 	Details         map[string]interface{}
 }
@@ -64,7 +64,7 @@ type RunCommand struct {
 	Action          string // "START", "STOP", "PAUSE", "RESUME", "INTERVENE"
 	SpeedMultiplier int
 	EventType       string
-	TargetEventId   *string
+	TargetEventID   *string
 	Params          map[string]interface{}
 	ReplyCh         chan error
 }
