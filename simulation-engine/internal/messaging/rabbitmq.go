@@ -289,46 +289,70 @@ func consumeCommandQueue[T any](
 			if !ok {
 				return fmt.Errorf("channel closed for %s", queue)
 			}
-
-			var cmd T
-			if err := json.Unmarshal(msg.Body, &cmd); err != nil || getRunID(cmd) == "" {
-				log.Printf("Mensagem inválida em %s enviada para DLQ (err=%v): %s", queue, err, string(msg.Body))
-				if nackErr := msg.Nack(false, false); nackErr != nil {
-					log.Printf("Failed to nack message in %s: %v", queue, nackErr)
-				}
-				continue
-			}
-
-			var handlerErr error
-			if handler != nil {
-				handlerErr = handler(cmd)
-			}
-
-			retryCount := extractRetryCount(msg.Headers)
-			switch DecideCommandDelivery(handlerErr, retryCount, MaxCommandRetries) {
-			case DeliveryAck:
-				if ackErr := msg.Ack(false); ackErr != nil {
-					log.Printf("Failed to acknowledge message in %s: %v", queue, ackErr)
-				}
-			case DeliveryRetry:
-				if err := republishWithRetry(ctx, r, routingKey, msg.Body, msg.Headers, retryCount+1); err != nil {
-					log.Printf("Failed to republish retry in %s: %v", queue, err)
-					if nackErr := msg.Nack(false, false); nackErr != nil {
-						log.Printf("Failed to nack message in %s: %v", queue, nackErr)
-					}
-					continue
-				}
-				if ackErr := msg.Ack(false); ackErr != nil {
-					log.Printf("Failed to acknowledge retried message in %s: %v", queue, ackErr)
-				}
-			case DeliveryDLQ:
-				log.Printf("Comando em %s enviado para DLQ (runId=%s retries=%d err=%v)",
-					queue, getRunID(cmd), retryCount, handlerErr)
-				if nackErr := msg.Nack(false, false); nackErr != nil {
-					log.Printf("Failed to nack message in %s: %v", queue, nackErr)
-				}
-			}
+			handleCommandDelivery(ctx, r, queue, routingKey, msg, getRunID, handler)
 		}
+	}
+}
+
+func handleCommandDelivery[T any](
+	ctx context.Context,
+	r *RabbitMQ,
+	queue string,
+	routingKey string,
+	msg amqp.Delivery,
+	getRunID func(T) string,
+	handler func(T) error,
+) {
+	var cmd T
+	if err := json.Unmarshal(msg.Body, &cmd); err != nil || getRunID(cmd) == "" {
+		log.Printf("Mensagem inválida em %s enviada para DLQ (err=%v): %s", queue, err, string(msg.Body))
+		nackToDLQ(queue, msg)
+		return
+	}
+
+	var handlerErr error
+	if handler != nil {
+		handlerErr = handler(cmd)
+	}
+
+	retryCount := extractRetryCount(msg.Headers)
+	switch DecideCommandDelivery(handlerErr, retryCount, MaxCommandRetries) {
+	case DeliveryAck:
+		ackMessage(queue, msg)
+	case DeliveryRetry:
+		retryOrDLQ(ctx, r, queue, routingKey, msg, retryCount)
+	case DeliveryDLQ:
+		log.Printf("Comando em %s enviado para DLQ (runId=%s retries=%d err=%v)",
+			queue, getRunID(cmd), retryCount, handlerErr)
+		nackToDLQ(queue, msg)
+	}
+}
+
+func retryOrDLQ(
+	ctx context.Context,
+	r *RabbitMQ,
+	queue string,
+	routingKey string,
+	msg amqp.Delivery,
+	retryCount int,
+) {
+	if err := republishWithRetry(ctx, r, routingKey, msg.Body, msg.Headers, retryCount+1); err != nil {
+		log.Printf("Failed to republish retry in %s: %v", queue, err)
+		nackToDLQ(queue, msg)
+		return
+	}
+	ackMessage(queue, msg)
+}
+
+func ackMessage(queue string, msg amqp.Delivery) {
+	if err := msg.Ack(false); err != nil {
+		log.Printf("Failed to acknowledge message in %s: %v", queue, err)
+	}
+}
+
+func nackToDLQ(queue string, msg amqp.Delivery) {
+	if err := msg.Nack(false, false); err != nil {
+		log.Printf("Failed to nack message in %s: %v", queue, err)
 	}
 }
 
