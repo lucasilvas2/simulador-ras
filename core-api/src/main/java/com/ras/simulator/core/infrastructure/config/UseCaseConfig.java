@@ -1,13 +1,17 @@
 package com.ras.simulator.core.infrastructure.config;
 
 import com.ras.simulator.core.application.usecase.HandleEngineEventsUseCase;
+import com.ras.simulator.core.application.usecase.ListPresetsUseCase;
+import com.ras.simulator.core.application.usecase.ListTanksUseCase;
 import com.ras.simulator.core.domain.model.RunAlert;
 import com.ras.simulator.core.domain.model.RunEvent;
 import com.ras.simulator.core.domain.model.TelemetryPoint;
 import com.ras.simulator.core.domain.port.AlertRepository;
 import com.ras.simulator.core.domain.port.EventRepository;
+import com.ras.simulator.core.domain.port.PresetRepository;
 import com.ras.simulator.core.domain.port.RunRepository;
 import com.ras.simulator.core.domain.port.StreamPublisher;
+import com.ras.simulator.core.domain.port.TankRepository;
 import com.ras.simulator.core.domain.port.TelemetryRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +25,16 @@ import java.util.UUID;
  */
 @Configuration
 public class UseCaseConfig {
+
+    @Bean
+    public ListTanksUseCase listTanksUseCase(TankRepository tankRepository) {
+        return new ListTanksUseCase(tankRepository);
+    }
+
+    @Bean
+    public ListPresetsUseCase listPresetsUseCase(PresetRepository presetRepository) {
+        return new ListPresetsUseCase(presetRepository);
+    }
 
     @Bean
     public HandleEngineEventsUseCase handleEngineEventsUseCase(
