@@ -31,6 +31,7 @@ const INTERNAL_LIFECYCLE_KINDS = new Set([
   'RUN_COMPLETED',
   'RUN_STOPPED',
   'RUN_FAILED',
+  'CONTROL',
 ]);
 
 export function formatSimClock(minutes: number): string {
@@ -73,13 +74,25 @@ function describeFaultTitle(
   return kind;
 }
 
+function resolveEventKind(ev: RunEvent): { kind: string; ended: boolean } {
+  if (ev.kind === 'FAULT_STARTED') {
+    return { kind: ev.action || ev.kind, ended: false };
+  }
+  if (ev.kind === 'FAULT_ENDED') {
+    return { kind: ev.action || ev.kind, ended: true };
+  }
+  if (ev.action === 'RESTORE_AERATION') {
+    return { kind: 'RESTORE_AERATION', ended: false };
+  }
+  return { kind: ev.kind, ended: false };
+}
 function shortKindLabel(kind: string): string {
   if (kind === 'AERATION_OFF') return 'Aeração desligada';
   if (kind === 'RESTORE_AERATION') return 'Aeração religada';
   if (kind === 'TEMP_CHANGE') return 'Alteração térmica';
   if (kind === 'OVERFEEDING') return 'Superalimentação';
   if (kind === 'FILTER_DEGRADATION') return 'Degradação do Biofiltro';
-  return kind;
+  return 'Evento operacional';
 }
 
 export function deriveActionTimeline(
@@ -162,19 +175,23 @@ export function deriveActionTimeline(
     if (ev.action === 'CANCEL_SCHEDULED' || ev.kind === 'CANCEL_SCHEDULED') {
       continue;
     }
-    const kind =
-      ev.action === 'RESTORE_AERATION' ? 'RESTORE_AERATION' : ev.kind;
-    const reversible = kind === 'AERATION_OFF' || kind === 'TEMP_CHANGE';
+    const { kind, ended } = resolveEventKind(ev);
+    const reversible =
+      !ended && (kind === 'AERATION_OFF' || kind === 'TEMP_CHANGE');
+    const baseTitle = describeFaultTitle(kind, ev.details);
+    const title = ended ? `Fim: ${baseTitle}` : baseTitle;
     items.push({
       id: `applied-${ev.eventId || ev.id}`,
       faultEventId: ev.targetEventId,
       kind,
-      title: describeFaultTitle(kind, ev.details),
-      subtitle: reversible
-        ? `Aplicada às ${formatSimClock(ev.simulatedMinute)} · Reversível`
-        : kind === 'OVERFEEDING'
-          ? `Aplicada às ${formatSimClock(ev.simulatedMinute)} · Irreversível`
-          : `Aplicada às ${formatSimClock(ev.simulatedMinute)}`,
+      title,
+      subtitle: ended
+        ? `Encerrada às ${formatSimClock(ev.simulatedMinute)}`
+        : reversible
+          ? `Aplicada às ${formatSimClock(ev.simulatedMinute)} · Reversível`
+          : kind === 'OVERFEEDING'
+            ? `Aplicada às ${formatSimClock(ev.simulatedMinute)} · Irreversível`
+            : `Aplicada às ${formatSimClock(ev.simulatedMinute)}`,
       minute: ev.simulatedMinute,
       status: 'APPLIED',
       reversible,
@@ -207,11 +224,11 @@ export function deriveEventMarkers(events: RunEvent[]): TelemetryEventMarker[] {
         ev.kind !== 'CANCEL_SCHEDULED'
     )
     .map((ev) => {
-      const kind =
-        ev.action === 'RESTORE_AERATION' ? 'RESTORE_AERATION' : ev.kind;
+      const { kind, ended } = resolveEventKind(ev);
+      const prefix = ended ? 'Fim: ' : '';
       return {
         minute: ev.simulatedMinute,
-        label: `${formatSimClock(ev.simulatedMinute)} · ${shortKindLabel(kind)}`,
+        label: `${formatSimClock(ev.simulatedMinute)} · ${prefix}${shortKindLabel(kind)}`,
         kind,
       };
     });

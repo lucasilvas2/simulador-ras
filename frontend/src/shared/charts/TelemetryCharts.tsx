@@ -56,12 +56,6 @@ function renderEventMarkers(
       x={marker.minute}
       stroke="var(--brand-primary)"
       strokeDasharray="3 3"
-      label={{
-        value: marker.label,
-        position: 'insideTopRight',
-        fill: 'var(--text-secondary)',
-        fontSize: 10,
-      }}
     />
   ));
 }

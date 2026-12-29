@@ -135,4 +135,41 @@ describe('deriveActionTimeline', () => {
       },
     ]);
   });
+
+  it('translates FAULT_STARTED / FAULT_ENDED via action and ignores CONTROL events', () => {
+    const events: RunEvent[] = [
+      makeEvent({
+        id: 'ev-ctrl',
+        kind: 'CONTROL',
+        action: 'SET_SPEED',
+        simulatedMinute: 261,
+      }),
+      makeEvent({
+        id: 'ev-fs',
+        kind: 'FAULT_STARTED',
+        action: 'FILTER_DEGRADATION',
+        targetEventId: 'f-1',
+        simulatedMinute: 90,
+      }),
+      makeEvent({
+        id: 'ev-fe',
+        kind: 'FAULT_ENDED',
+        action: 'FILTER_DEGRADATION',
+        targetEventId: 'f-1',
+        simulatedMinute: 330,
+      }),
+    ];
+
+    const items = deriveActionTimeline([], events, 340, false);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      title: 'Fim: Degradação do Biofiltro',
+      subtitle: 'Encerrada às 05h30',
+    });
+    expect(items[1]).toMatchObject({
+      title: 'Degradação do Biofiltro',
+      subtitle: 'Aplicada às 01h30',
+    });
+    expect(deriveEventMarkers(events)).toHaveLength(2);
+  });
 });
