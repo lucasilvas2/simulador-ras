@@ -1,6 +1,6 @@
 # ADR-003: Trato Alimentar Discreto e Resposta Metabólica Pós-Prandial
 
-- **Status:** Proposto (melhoria futura de domínio e motor)
+- **Status:** Parcialmente implementado (motor biológico no simulation-engine concluído; contratos MEAL_FEED no core-api e visibilidade na Tela 2 pendentes)
 - **Data:** 2026-12-29
 - **Contexto relacionado:** [ADR-001](ADR-001-streaming-ao-vivo-e-intervencao.md), [biological-formulas.md](../domain/biological-formulas.md) e [biology.go](../../simulation-engine/internal/simulation/biology.go)
 
