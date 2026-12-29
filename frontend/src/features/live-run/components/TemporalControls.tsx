@@ -5,10 +5,18 @@ import type { RunStatus } from '../../../shared/api/types';
 import { Button } from '../../../shared/ui/Button';
 import { Dialog } from '../../../shared/ui/Dialog';
 
+export type ControlAction =
+  | 'PAUSE'
+  | 'RESUME'
+  | 'SET_SPEED'
+  | 'FAST_FORWARD'
+  | 'STOP';
+
 export interface TemporalControlsProps {
   runId: string;
   status: RunStatus | null;
   speedMultiplier: number;
+  onControlSuccess?: (action: ControlAction, nextSpeed?: number) => void;
 }
 
 const SPEED_OPTIONS = [1, 2, 5, 10] as const;
@@ -18,6 +26,7 @@ export function TemporalControls({
   runId,
   status,
   speedMultiplier,
+  onControlSuccess,
 }: TemporalControlsProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [stopDialogOpen, setStopDialogOpen] = useState(false);
@@ -37,6 +46,7 @@ export function TemporalControls({
         action,
         ...(nextSpeed !== undefined ? { speedMultiplier: nextSpeed } : {}),
       });
+      onControlSuccess?.(action, nextSpeed);
     } catch (err) {
       setControlError(
         err instanceof Error

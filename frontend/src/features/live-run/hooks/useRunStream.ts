@@ -31,6 +31,10 @@ export interface UseRunStreamResult {
   speedMultiplier: number;
   isReconnecting: boolean;
   error: string | null;
+  applyControlUpdate: (
+    action: 'PAUSE' | 'RESUME' | 'SET_SPEED' | 'FAST_FORWARD' | 'STOP',
+    nextSpeed?: number
+  ) => void;
 }
 
 const TERMINAL_STATUSES = new Set<RunStatus>(['COMPLETED', 'STOPPED', 'FAILED']);
@@ -224,6 +228,21 @@ export function useRunStream(runId: string): UseRunStreamResult {
     };
   }, [runId]);
 
+  function applyControlUpdate(
+    action: 'PAUSE' | 'RESUME' | 'SET_SPEED' | 'FAST_FORWARD' | 'STOP',
+    nextSpeed?: number
+  ) {
+    if (action === 'SET_SPEED' && typeof nextSpeed === 'number') {
+      setSpeedMultiplier(nextSpeed);
+    } else if (action === 'PAUSE') {
+      setStatus('PAUSED');
+    } else if (action === 'RESUME') {
+      setStatus('RUNNING');
+    } else if (action === 'STOP') {
+      setStatus('STOPPED');
+    }
+  }
+
   return {
     snapshot,
     points,
@@ -233,5 +252,6 @@ export function useRunStream(runId: string): UseRunStreamResult {
     speedMultiplier,
     isReconnecting,
     error,
+    applyControlUpdate,
   };
 }

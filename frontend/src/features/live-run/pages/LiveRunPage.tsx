@@ -126,6 +126,7 @@ export function LiveRunPage() {
     speedMultiplier,
     isReconnecting,
     error,
+    applyControlUpdate,
   } = useRunStream(runId);
 
   const latestPoint = points.length > 0 ? points[points.length - 1] : null;
@@ -231,6 +232,7 @@ export function LiveRunPage() {
             runId={runId}
             status={status}
             speedMultiplier={speedMultiplier}
+            onControlSuccess={applyControlUpdate}
           />
         </div>
       </Card>
