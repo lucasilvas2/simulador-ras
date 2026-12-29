@@ -59,6 +59,9 @@ func TestFaultTracker_InjectAerationOffRespectsDurationMinutes(t *testing.T) {
 	if ev.Details["durationMinutes"] != float64(10) {
 		t.Fatalf("expected durationMinutes=10 in details, got %+v", ev.Details)
 	}
+	if ev.TargetEventID != nil {
+		t.Fatalf("expected nil TargetEventID for INJECT (DB uuid column), got %v", *ev.TargetEventID)
+	}
 
 	// Minuto 14: ainda dentro dos 10 min (5..14)
 	state, _, events := ft.AdvanceMinute(14, state)
@@ -73,5 +76,8 @@ func TestFaultTracker_InjectAerationOffRespectsDurationMinutes(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Kind != "FAULT_ENDED" || events[0].Action != "AERATION_OFF" {
 		t.Fatalf("expected FAULT_ENDED/AERATION_OFF at minute 15, got %+v", events)
+	}
+	if events[0].TargetEventID != nil {
+		t.Fatalf("expected nil TargetEventID on FAULT_ENDED for INJECT, got %v", *events[0].TargetEventID)
 	}
 }
