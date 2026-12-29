@@ -71,12 +71,38 @@ export function TelemetryCharts({
   const chartHeightClass = compact ? 'h-44' : 'h-56';
   if (points.length === 0) {
     return (
-      <Card>
-        <p className="text-sm text-text-muted">
-          Aguardando os primeiros pontos de telemetria para exibir as curvas
-          temporais.
-        </p>
-      </Card>
+      <div
+        className={compact ? 'space-y-3' : 'space-y-4'}
+        aria-busy="true"
+        aria-label="Carregando gráficos de telemetria"
+      >
+        {(['Oxigênio Dissolvido (mg/L)', 'Biomassa Viva (kg) e Mortalidade', 'Amônia (mg/L) e Temperatura (°C)'] as const).map(
+          (title, idx) => (
+            <Card
+              key={title}
+              className={
+                compact && idx === 0
+                  ? 'flex flex-col space-y-2 lg:h-[296px]'
+                  : 'space-y-3'
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-text-primary">
+                  {title}
+                </h3>
+                <span className="font-mono text-xs text-text-muted">
+                  {idx === 0
+                    ? 'Conectando ao stream e aguardando primeiros pontos...'
+                    : 'Aguardando telemetria...'}
+                </span>
+              </div>
+              <div
+                className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} w-full animate-pulse rounded-lg bg-bg-subtle`}
+              />
+            </Card>
+          )
+        )}
+      </div>
     );
   }
 

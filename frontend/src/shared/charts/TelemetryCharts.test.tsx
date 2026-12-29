@@ -46,4 +46,14 @@ describe('TelemetryCharts', () => {
     ).toBeInTheDocument();
     expect(container.querySelectorAll('.h-44')).toHaveLength(3);
   });
+
+  it('renders skeleton chart cards preserving layout height when points are empty', () => {
+    render(<TelemetryCharts points={[]} compact={true} />);
+    expect(
+      screen.getByLabelText('Carregando gráficos de telemetria')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Conectando ao stream e aguardando primeiros pontos/i)
+    ).toBeInTheDocument();
+  });
 });

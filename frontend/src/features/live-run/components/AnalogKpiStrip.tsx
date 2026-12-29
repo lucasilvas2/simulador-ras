@@ -113,7 +113,14 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
             {item.status && <StatusBadge status={item.status} />}
           </div>
           <p className="font-mono text-xl font-bold text-text-primary">
-            {item.value}
+            {latestPoint ? (
+              item.value
+            ) : (
+              <span
+                aria-hidden={true}
+                className="inline-block h-7 w-24 animate-pulse rounded bg-bg-subtle align-middle"
+              />
+            )}
           </p>
           <div
             role="progressbar"
@@ -121,7 +128,10 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
             aria-valuenow={Math.round(item.pct)}
             aria-valuemin={0}
             aria-valuemax={100}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-bg-subtle"
+            className={cn(
+              'h-1.5 w-full overflow-hidden rounded-full bg-bg-subtle',
+              !latestPoint && 'animate-pulse'
+            )}
           >
             <div
               className={cn(

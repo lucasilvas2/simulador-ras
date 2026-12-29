@@ -87,24 +87,32 @@ export function TankSchematicCard({
 
           <span className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-primary">
             <Fish className="h-3.5 w-3.5 text-brand-primary" aria-hidden={true} />
-            <span>
-              {latestPoint
-                ? `${latestPoint.livingFishCount.toLocaleString('pt-BR')} px`
-                : '—'}
-            </span>
+            {latestPoint ? (
+              <span>
+                {latestPoint.livingFishCount.toLocaleString('pt-BR')} px
+              </span>
+            ) : (
+              <span className="inline-block h-3.5 w-12 animate-pulse rounded bg-bg-subtle" />
+            )}
           </span>
         </div>
 
         <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-1 text-center font-mono text-[11px] text-text-primary">
-          <span className="whitespace-nowrap">{density}</span>
-          <span aria-hidden={true}>·</span>
-          <span className="whitespace-nowrap">Trato contínuo</span>
-          <span aria-hidden={true}>·</span>
-          <span className="whitespace-nowrap">
-            {tank
-              ? `${tank.recirculationFlowM3h.toFixed(1).replace('.', ',')} m³/h`
-              : '—'}
-          </span>
+          {latestPoint ? (
+            <>
+              <span className="whitespace-nowrap">{density}</span>
+              <span aria-hidden={true}>·</span>
+              <span className="whitespace-nowrap">Trato contínuo</span>
+              <span aria-hidden={true}>·</span>
+              <span className="whitespace-nowrap">
+                {tank
+                  ? `${tank.recirculationFlowM3h.toFixed(1).replace('.', ',')} m³/h`
+                  : '—'}
+              </span>
+            </>
+          ) : (
+            <span className="inline-block h-3.5 w-48 animate-pulse rounded bg-sky-200/70" />
+          )}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -117,11 +125,11 @@ export function TankSchematicCard({
             )}
           >
             <Flame className="h-3.5 w-3.5" aria-hidden={true} />
-            <span>
-              {latestPoint
-                ? `${latestPoint.tempC.toFixed(1).replace('.', ',')} °C`
-                : '—'}
-            </span>
+            {latestPoint ? (
+              <span>{latestPoint.tempC.toFixed(1).replace('.', ',')} °C</span>
+            ) : (
+              <span className="inline-block h-3.5 w-10 animate-pulse rounded bg-bg-subtle" />
+            )}
             {tempRecent && latestTempEvent && (
               <span className="inline-flex items-center gap-0.5 font-semibold">
                 <Zap className="h-3 w-3" aria-hidden={true} />
