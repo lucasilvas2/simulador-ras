@@ -81,6 +81,9 @@ function describeFaultTitle(
   if (kind === 'FILTER_DEGRADATION') {
     return 'Degradação do Biofiltro';
   }
+  if (kind === 'INTERVENE') {
+    return 'Intervenção operacional';
+  }
   return kind;
 }
 
@@ -102,6 +105,7 @@ function shortKindLabel(kind: string): string {
   if (kind === 'TEMP_CHANGE') return 'Alteração térmica';
   if (kind === 'OVERFEEDING') return 'Superalimentação';
   if (kind === 'FILTER_DEGRADATION') return 'Degradação do Biofiltro';
+  if (kind === 'INTERVENE') return 'Intervenção operacional';
   return 'Evento operacional';
 }
 

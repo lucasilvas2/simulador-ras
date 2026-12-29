@@ -328,4 +328,23 @@ describe('deriveActionTimeline — MEAL_FEED e agenda discreta', () => {
       { minute: 660, label: '🍽️ 11h00', kind: 'MEAL_FEED_HYPOXIA' },
     ]);
   });
+
+  it('traduz evento legado INTERVENE para rótulo legível em português', () => {
+    const legacyIntervene: RunEvent = {
+      id: 'ev-leg',
+      eventId: 'ev-leg',
+      runId: 'run-1',
+      simulatedMinute: 6,
+      kind: 'INTERVENE',
+      action: 'INJECT',
+      targetEventId: null,
+      status: 'APPLIED',
+      reason: null,
+      details: {},
+      occurredAt: '2026-12-29T19:15:00Z',
+    };
+
+    const items = deriveActionTimeline([], [legacyIntervene], 10, false);
+    expect(items[0].title).toBe('Intervenção operacional');
+  });
 });
