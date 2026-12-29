@@ -122,6 +122,7 @@ type SimulationState struct {
 	OdMgL               float64
 	OdSatPct            float64
 	TempC               float64
+	TargetTempC         float64
 	Ph                  float64
 	AlkalinityMgLCaCO3  float64
 	TanMgL              float64
@@ -169,6 +170,7 @@ func NewInitialState(input RunInput) SimulationState {
 		OdMgL:               initialOD,
 		OdSatPct:            90.0,
 		TempC:               tempC,
+		TargetTempC:         tempC,
 		Ph:                  ph,
 		AlkalinityMgLCaCO3:  alkalinity,
 		Co2MgL:              2.0,
@@ -207,6 +209,8 @@ func StepMinute(state SimulationState, input RunInput, params BiologyParams, sim
 }
 
 func StepMinuteWithMealControl(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64, suppressScheduledMeal bool) (SimulationState, MealStepOutcome) {
+	state = stepTemperature(state, input)
+
 	volM3 := effectiveSystemVolumeM3(input)
 	mc := minuteContext{
 		volM3:        volM3,
@@ -220,6 +224,46 @@ func StepMinuteWithMealControl(state SimulationState, input RunInput, params Bio
 	state, mc = stepDissolvedOxygen(state, input, params, mc)
 	state = stepCO2AndPH(state, input, mc)
 	return stepMortalityAndMetrics(state), outcome
+}
+
+const (
+	waterDensityKgM3       = 1000.0
+	waterSpecificHeatJ     = 4184.0
+	masonryTankDepthM      = 1.2
+	masonryOverallU        = 3.0
+	activeThermalMaxWPerM3 = 500.0
+	activeThermalKp        = 0.5
+	tickDurationSeconds    = 60.0
+)
+
+func effectiveTargetTempC(state SimulationState) float64 {
+	if state.TargetTempC > 0 {
+		return state.TargetTempC
+	}
+	return state.TempC
+}
+
+func stepTemperature(state SimulationState, input RunInput) SimulationState {
+	target := effectiveTargetTempC(state)
+	diff := target - state.TempC
+	if math.Abs(diff) < 1e-9 {
+		return state
+	}
+
+	volM3 := input.TankVolumeM3
+	if volM3 <= 0 {
+		volM3 = effectiveSystemVolumeM3(input)
+	}
+
+	heatCapacityJPerC := (volM3 * waterDensityKgM3) * waterSpecificHeatJ
+	exchangeAreaM2 := (volM3 / masonryTankDepthM) + 4.0*math.Sqrt(volM3*masonryTankDepthM)
+
+	qPassiveW := masonryOverallU * exchangeAreaM2 * diff
+	pMaxW := activeThermalMaxWPerM3 * volM3
+	qActiveW := math.Max(-pMaxW, math.Min(pMaxW, activeThermalKp*pMaxW*diff))
+
+	state.TempC += ((qPassiveW + qActiveW) * tickDurationSeconds) / heatCapacityJPerC
+	return state
 }
 
 func effectiveSystemVolumeM3(input RunInput) float64 {

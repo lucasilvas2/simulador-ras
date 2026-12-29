@@ -123,7 +123,7 @@ func revertFaultEffect(tf *trackedFault, state SimulationState) SimulationState 
 		state.BiofilterEfficiency = 1.0
 	case "TEMP_CHANGE":
 		if tf.prevTempC > 0 {
-			state.TempC = tf.prevTempC
+			state.TargetTempC = tf.prevTempC
 		}
 	}
 	return state
@@ -135,9 +135,9 @@ func applyFaultStart(tf *trackedFault, state SimulationState) (SimulationState, 
 	case "AERATION_OFF":
 		state.AerationActive = false
 	case "TEMP_CHANGE":
-		tf.prevTempC = state.TempC
+		tf.prevTempC = effectiveTargetTempC(state)
 		if target, ok := floatParam(tf.input.Params, "targetTempCelsius"); ok {
-			state.TempC = target
+			state.TargetTempC = target
 		}
 	case "OVERFEEDING":
 		if feed, ok := floatParam(tf.input.Params, "extraFeedKg"); ok && feed > 0 {
@@ -163,7 +163,7 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 	switch cmd.Action {
 	case "RESTORE_AERATION":
 		state.AerationActive = true
-		ft.endActiveAerationFaults()
+		ft.endActiveFaultsByType("AERATION_OFF")
 		return state, ev
 
 	case "ADJUST_TEMP":
@@ -171,7 +171,8 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 		if !ok {
 			return state, rejectEvent(ev, "missing or invalid targetTempCelsius")
 		}
-		state.TempC = target
+		state.TargetTempC = target
+		ft.endActiveFaultsByType("TEMP_CHANGE")
 		return state, ev
 
 	case "CANCEL_SCHEDULED":
@@ -181,6 +182,7 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 		return state, ev
 
 	case "INJECT":
+		prevTarget := effectiveTargetTempC(state)
 		newState, errMsg := applyInjectIntervention(state, cmd)
 		if errMsg != "" {
 			return state, rejectEvent(ev, errMsg)
@@ -198,7 +200,7 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 					Params:          cmd.Params,
 				},
 				status:    faultStatusActive,
-				prevTempC: state.TempC,
+				prevTempC: prevTarget,
 			})
 		}
 		return newState, ev
@@ -208,9 +210,9 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 	}
 }
 
-func (ft *FaultTracker) endActiveAerationFaults() {
+func (ft *FaultTracker) endActiveFaultsByType(faultType string) {
 	for _, tf := range ft.faults {
-		if tf.status == faultStatusActive && tf.input.Type == "AERATION_OFF" {
+		if tf.status == faultStatusActive && tf.input.Type == faultType {
 			tf.status = faultStatusEnded
 		}
 	}
@@ -238,7 +240,7 @@ func applyInjectIntervention(state SimulationState, cmd RunCommand) (SimulationS
 		if !ok {
 			return state, "missing or invalid targetTempCelsius"
 		}
-		state.TempC = target
+		state.TargetTempC = target
 		return state, ""
 	case "OVERFEEDING":
 		feed, ok := floatParam(cmd.Params, "extraFeedKg")
