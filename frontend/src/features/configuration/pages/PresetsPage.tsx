@@ -1,32 +1,67 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Play, SlidersHorizontal, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { runsApi } from '../../../shared/api/runsApi';
 import type { PresetResponse } from '../../../shared/api/types';
 import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
-import { HelpTooltip } from '../../../shared/ui/HelpTooltip';
 import { InputField } from '../../../shared/ui/InputField';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
-import { validateRunInput } from '../validation';
+import { calculateProjectedDensityKgM3, validateRunInput } from '../validation';
+
+const DEFAULT_TANK_VOLUME_M3 = 10;
 
 const DURATION_PRESETS = [
-  { label: '30m', minutes: 30 },
-  { label: '1h', minutes: 60 },
-  { label: '2h', minutes: 120 },
-  { label: '4h', minutes: 240 },
+  { label: '6 horas', minutes: 360 },
+  { label: '12 horas', minutes: 720 },
+  { label: '24 horas', minutes: 1440 },
+  { label: '7 dias', minutes: 10080 },
 ] as const;
 
 const FAULT_LABELS: Record<string, string> = {
-  AERATION_OFF: 'Desligamento de aeração',
-  THERMAL_SHIFT: 'Alteração térmica',
+  AERATION_OFF: 'Queda de Energia (Aerador e Bombas)',
+  THERMAL_SHIFT: 'Alteração Térmica',
   OVERFEEDING: 'Superalimentação',
+};
+
+const FAULT_SHORT_LABELS: Record<string, string> = {
+  AERATION_OFF: 'Parada total',
+  THERMAL_SHIFT: 'Desvio térmico',
+  OVERFEEDING: 'Sobrecarga',
 };
 
 function formatFaultType(type: string): string {
   return FAULT_LABELS[type] ?? type;
+}
+
+function formatPresetFaultSummary(preset: PresetResponse): string {
+  if (preset.scheduledFaults.length === 0) {
+    return 'Operação nominal';
+  }
+  const firstType = preset.scheduledFaults[0].type;
+  return FAULT_SHORT_LABELS[firstType] ?? formatFaultType(firstType);
+}
+
+function formatMinuteAsClock(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const hours = Math.floor(safe / 60);
+  const minutes = safe % 60;
+  return `${String(hours).padStart(2, '0')}h${String(minutes).padStart(2, '0')}`;
+}
+
+function formatEstimatedRealTime(simulatedMinutes: number): string {
+  if (!Number.isFinite(simulatedMinutes) || simulatedMinutes <= 0) {
+    return '0s';
+  }
+  const totalSeconds = Math.max(1, Math.round(simulatedMinutes / 10));
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return secs > 0 ? `${mins} min ${secs}s` : `${mins} min`;
 }
 
 export function PresetsPage() {
@@ -52,7 +87,11 @@ export function PresetsPage() {
     presets?.find((p) => p.id === selectedId) ?? presets?.[0];
 
   const effectiveDuration =
-    customDuration ?? selectedPreset?.durationSimulatedMinutes ?? 60;
+    customDuration ?? selectedPreset?.durationSimulatedMinutes ?? 720;
+
+  const durationHours = Number.isFinite(effectiveDuration)
+    ? Number((effectiveDuration / 60).toFixed(2))
+    : '';
 
   const createRunMutation = useMutation({
     mutationFn: () => {
@@ -81,6 +120,16 @@ export function PresetsPage() {
     setValidationErrors({});
   }
 
+  function handleHoursInputChange(rawValue: string) {
+    if (rawValue.trim() === '') {
+      setCustomDuration(0);
+      setValidationErrors({});
+      return;
+    }
+    const hours = Number(rawValue);
+    handleDurationChange(Number.isFinite(hours) ? Math.round(hours * 60) : 0);
+  }
+
   function handleStartRun() {
     if (!selectedPreset) {
       return;
@@ -105,35 +154,41 @@ export function PresetsPage() {
     .filter(([key]) => key.startsWith('scheduledFaults.'))
     .map(([, msg]) => msg);
 
+  const selectedDensity = selectedPreset
+    ? calculateProjectedDensityKgM3(
+        selectedPreset.batchConfig.fishCount,
+        selectedPreset.batchConfig.initialAvgWeightGrams,
+        DEFAULT_TANK_VOLUME_M3
+      )
+    : 0;
+
   return (
     <PageShell>
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
+        <Card className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-4">
             <Link
               to="/"
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-text-secondary hover:text-brand-primary"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
             >
-              <ArrowLeft className="h-4 w-4" aria-hidden={true} />
-              <span>Voltar ao início</span>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden={true} />
+              <span>Início</span>
             </Link>
-            <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
-              Cenários Prontos
-            </h1>
-            <p className="text-sm text-text-secondary">
-              Escolha uma hipótese operacional pré-configurada e ajuste a duração
-              simulada antes de iniciar.
-            </p>
+
+            <div className="space-y-0.5">
+              <h1 className="text-lg font-semibold tracking-tight text-text-primary">
+                Qual situação você quer testar agora?
+              </h1>
+              <p className="text-xs text-text-secondary">
+                Escolha uma hipótese pronta ou personalize os parâmetros no assistente.
+              </p>
+            </div>
           </div>
 
-          <Link
-            to="/configurar"
-            className="inline-flex items-center gap-2 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-bg-subtle"
-          >
-            <SlidersHorizontal className="h-4 w-4 text-brand-primary" aria-hidden={true} />
-            <span>Configurar manualmente</span>
-          </Link>
-        </div>
+          <span className="inline-flex h-8 items-center rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-secondary">
+            Modo: Cenários Prontos
+          </span>
+        </Card>
 
         {isLoading && (
           <Card variant="subtle" className="py-12 text-center text-sm text-text-secondary">
@@ -154,163 +209,142 @@ export function PresetsPage() {
         )}
 
         {presets && presets.length > 0 && selectedPreset && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <section
-              aria-label="Lista de cenários prontos"
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7"
-            >
-              {presets.map((preset) => {
-                const isSelected = preset.id === selectedPreset.id;
-                const hasFaults = preset.scheduledFaults.length > 0;
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[54fr_46fr]">
+            <Card className="space-y-4">
+              <h2 className="text-base font-semibold text-text-primary">
+                Hipóteses Prontas (&quot;E se...&quot;)
+              </h2>
 
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectPreset(preset)}
-                    className={`flex flex-col justify-between rounded-xl border p-5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
-                      isSelected
-                        ? 'border-brand-primary bg-brand-subtle shadow-xs'
-                        : 'border-border-default bg-bg-surface hover:border-border-strong hover:bg-bg-subtle/60'
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <h2 className="text-base font-semibold text-text-primary">
+              <section
+                aria-label="Lista de cenários prontos"
+                className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+              >
+                {presets.map((preset) => {
+                  const isSelected = preset.id === selectedPreset.id;
+                  const densityKgM3 = calculateProjectedDensityKgM3(
+                    preset.batchConfig.fishCount,
+                    preset.batchConfig.initialAvgWeightGrams,
+                    DEFAULT_TANK_VOLUME_M3
+                  );
+
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => handleSelectPreset(preset)}
+                      className={`flex flex-col justify-between rounded-xl border p-4 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                        isSelected
+                          ? 'border-brand-primary bg-brand-subtle shadow-xs'
+                          : 'border-border-default bg-bg-surface hover:border-border-strong hover:bg-bg-subtle/60'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <h3 className="text-sm font-semibold text-text-primary">
                           {preset.name}
-                        </h2>
-                        <StatusBadge
-                          status={hasFaults ? 'WARNING' : 'STABLE'}
-                          label={hasFaults ? 'Com falha' : 'Nominal'}
-                        />
+                        </h3>
+                        <p className="text-xs leading-relaxed text-text-secondary">
+                          {preset.description}
+                        </p>
                       </div>
-                      <p className="text-sm leading-relaxed text-text-secondary">
-                        {preset.description}
+
+                      <p className="mt-4 font-mono text-xs text-brand-primary">
+                        {densityKgM3.toFixed(0)} kg/m³ · {preset.batchConfig.waterTempCelsius} °C ·{' '}
+                        {formatPresetFaultSummary(preset)}
                       </p>
-                    </div>
+                    </button>
+                  );
+                })}
+              </section>
+            </Card>
 
-                    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border-default pt-3 text-xs text-text-muted">
-                      <span className="font-mono">
-                        {preset.batchConfig.fishCount} peixes
-                      </span>
-                      <span>·</span>
-                      <span className="font-mono">
-                        {preset.batchConfig.waterTempCelsius} °C
-                      </span>
-                      <span>·</span>
-                      <span className="font-mono">
-                        {preset.durationSimulatedMinutes} min padrão
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </section>
-
-            <aside className="lg:col-span-5">
-              <Card className="space-y-5">
-                <div className="space-y-1 border-b border-border-default pb-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wider text-text-muted">
-                      Resumo do cenário
-                    </span>
-                    <StatusBadge
-                      status={
-                        selectedPreset.scheduledFaults.length > 0
-                          ? 'WARNING'
-                          : 'STABLE'
-                      }
-                      label={
-                        selectedPreset.scheduledFaults.length > 0
-                          ? 'Com falha programada'
-                          : 'Operação nominal'
-                      }
-                    />
-                  </div>
-                  <h2 className="text-lg font-semibold text-text-primary">
+            <aside>
+              <Card className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-base font-semibold text-text-primary">
                     {selectedPreset.name}
                   </h2>
-                  <p className="text-sm text-text-secondary">
-                    {selectedPreset.description}
+                  <StatusBadge
+                    status={
+                      selectedPreset.scheduledFaults.length > 0
+                        ? 'WARNING'
+                        : 'STABLE'
+                    }
+                    label={
+                      selectedPreset.scheduledFaults.length > 0
+                        ? 'Com falha programada'
+                        : 'Estável'
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1 rounded-lg border border-border-default bg-bg-subtle p-3.5 text-xs text-text-secondary">
+                  <p>
+                    Tanque: {DEFAULT_TANK_VOLUME_M3} m³ ·{' '}
+                    {selectedPreset.batchConfig.fishCount} tilápias (
+                    {selectedPreset.batchConfig.initialAvgWeightGrams} g) · Densidade{' '}
+                    {selectedDensity.toFixed(1).replace('.', ',')} kg/m³
+                  </p>
+                  <p>
+                    Água e Manejo:{' '}
+                    {selectedPreset.batchConfig.waterTempCelsius
+                      .toFixed(1)
+                      .replace('.', ',')}{' '}
+                    °C · Ração{' '}
+                    {selectedPreset.batchConfig.dailyFeedRatePercent
+                      .toFixed(1)
+                      .replace('.', ',')}
+                    %/dia
                   </p>
                 </div>
 
-                <dl className="grid grid-cols-2 gap-3 text-sm">
-                  <div className="rounded-lg bg-bg-subtle p-3">
-                    <dt className="text-xs text-text-muted">Lote inicial</dt>
-                    <dd className="mt-0.5 font-mono font-medium text-text-primary">
-                      {selectedPreset.batchConfig.fishCount} peixes (
-                      {selectedPreset.batchConfig.initialAvgWeightGrams} g)
-                    </dd>
+                {selectedPreset.scheduledFaults.length === 0 ? (
+                  <div className="rounded-lg border border-border-default bg-bg-surface px-3.5 py-3 text-xs text-text-secondary">
+                    Nenhuma falha programada neste cenário.
                   </div>
-                  <div className="rounded-lg bg-bg-subtle p-3">
-                    <dt className="text-xs text-text-muted">Água (Temp / pH)</dt>
-                    <dd className="mt-0.5 font-mono font-medium text-text-primary">
-                      {selectedPreset.batchConfig.waterTempCelsius} °C · pH{' '}
-                      {selectedPreset.batchConfig.ph}
-                    </dd>
-                  </div>
-                  <div className="rounded-lg bg-bg-subtle p-3">
-                    <dt className="text-xs text-text-muted">Arraçoamento</dt>
-                    <dd className="mt-0.5 font-mono font-medium text-text-primary">
-                      {selectedPreset.batchConfig.dailyFeedRatePercent}% PV/dia
-                    </dd>
-                  </div>
-                  <div className="rounded-lg bg-bg-subtle p-3">
-                    <dt className="text-xs text-text-muted">Tanque padrão</dt>
-                    <dd className="mt-0.5 font-mono font-medium text-text-primary">
-                      {selectedPreset.defaultTankId}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-                    <Zap className="h-4 w-4 text-status-warning-fg" aria-hidden={true} />
-                    <span>Falhas programadas</span>
-                  </div>
-                  {selectedPreset.scheduledFaults.length === 0 ? (
-                    <p className="rounded-lg border border-border-default bg-bg-subtle px-3 py-2 text-xs text-text-secondary">
-                      Nenhuma falha programada neste cenário.
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {selectedPreset.scheduledFaults.map((fault, idx) => (
-                        <li
-                          key={`${fault.type}-${idx}`}
-                          className="flex items-center justify-between rounded-lg border border-status-warning-fg/20 bg-status-warning-bg px-3 py-2 text-xs text-status-warning-fg"
-                        >
-                          <span className="font-medium">
+                ) : (
+                  <ul className="space-y-2">
+                    {selectedPreset.scheduledFaults.map((fault, idx) => (
+                      <li
+                        key={`${fault.type}-${idx}`}
+                        className="flex items-start gap-3 rounded-lg border border-border-default bg-bg-surface px-3.5 py-3"
+                      >
+                        <Zap
+                          className="mt-0.5 h-4 w-4 shrink-0 text-status-warning-fg"
+                          aria-hidden={true}
+                        />
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-semibold text-text-primary">
                             {formatFaultType(fault.type)}
-                          </span>
-                          <span className="font-mono">
-                            t = {fault.startMinute} min
-                            {fault.durationMinutes
-                              ? ` (${fault.durationMinutes} min)`
-                              : ''}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                          </p>
+                          <p className="font-mono text-xs text-text-muted">
+                            Ocorre em {formatMinuteAsClock(fault.startMinute)} · Duração:{' '}
+                            {fault.durationMinutes ?? '—'} min
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
-                <div className="space-y-3 border-t border-border-default pt-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="h-4 w-4 text-brand-primary" aria-hidden={true} />
-                      <span className="text-sm font-medium text-text-primary">
-                        Duração simulada
-                      </span>
-                      <HelpTooltip text="Define quantos minutos simulados serão executados no tanque. Falhas programadas precisam iniciar antes do término." />
-                    </div>
-                    <span className="font-mono text-xs text-text-muted">
-                      {effectiveDuration} min
-                    </span>
-                  </div>
+                <div className="space-y-3 rounded-lg border border-border-default bg-bg-surface p-4">
+                  <InputField
+                    label="Tempo total da simulação"
+                    type="number"
+                    min={0.1}
+                    step="any"
+                    suffix="horas"
+                    value={durationHours}
+                    onChange={(e) => handleHoursInputChange(e.target.value)}
+                    error={validationErrors.durationSimulatedMinutes}
+                  />
 
-                  <div className="grid grid-cols-4 gap-2">
+                  <p className="text-xs text-text-muted">
+                    Tempo real estimado: ≈ {formatEstimatedRealTime(effectiveDuration)}{' '}
+                    (1s = 10 min simulados)
+                  </p>
+
+                  <div className="flex flex-wrap gap-2">
                     {DURATION_PRESETS.map((opt) => (
                       <Button
                         key={opt.minutes}
@@ -326,17 +360,6 @@ export function PresetsPage() {
                       </Button>
                     ))}
                   </div>
-
-                  <InputField
-                    label="Duração manual (minutos)"
-                    type="number"
-                    min={1}
-                    value={Number.isFinite(effectiveDuration) ? effectiveDuration : ''}
-                    onChange={(e) =>
-                      handleDurationChange(Number(e.target.value))
-                    }
-                    error={validationErrors.durationSimulatedMinutes}
-                  />
                 </div>
 
                 {faultErrorMessages.length > 0 && (
@@ -359,18 +382,24 @@ export function PresetsPage() {
                   </div>
                 )}
 
-                <Button
-                  className="w-full"
-                  onClick={handleStartRun}
-                  disabled={createRunMutation.isPending}
-                >
-                  <Play className="h-4 w-4" aria-hidden={true} />
-                  <span>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <Link
+                    to="/configurar"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border-strong bg-bg-surface px-4 text-sm font-medium text-text-primary transition-colors hover:bg-bg-subtle"
+                  >
+                    <span>Personalizar no assistente</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden={true} />
+                  </Link>
+
+                  <Button
+                    onClick={handleStartRun}
+                    disabled={createRunMutation.isPending}
+                  >
                     {createRunMutation.isPending
                       ? 'Iniciando simulação...'
-                      : 'Iniciar simulação'}
-                  </span>
-                </Button>
+                      : 'Iniciar Simulação'}
+                  </Button>
+                </div>
               </Card>
             </aside>
           </div>

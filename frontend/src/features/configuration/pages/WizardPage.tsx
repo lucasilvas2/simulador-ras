@@ -3,9 +3,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Play,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -30,15 +30,15 @@ import {
 
 const STEPS = [
   { id: 1, label: '1. Tanque e Peixes' },
-  { id: 2, label: '2. Água e Manejo' },
-  { id: 3, label: '3. Falhas Programadas e Duração' },
+  { id: 2, label: '2. Manejo e Duração' },
+  { id: 3, label: '3. Falhas e Revisão' },
 ] as const;
 
 const DURATION_PRESETS = [
-  { label: '30m', minutes: 30 },
-  { label: '1h', minutes: 60 },
-  { label: '2h', minutes: 120 },
-  { label: '4h', minutes: 240 },
+  { label: '6 horas', minutes: 360 },
+  { label: '12 horas', minutes: 720 },
+  { label: '24 horas', minutes: 1440 },
+  { label: '7 dias', minutes: 10080 },
 ] as const;
 
 const SPEED_OPTIONS = [1, 2, 5, 10] as const;
@@ -50,9 +50,9 @@ const FAULT_OPTIONS = [
 ];
 
 const DEFAULT_BATCH: BatchConfig = {
-  fishCount: 800,
-  initialAvgWeightGrams: 180,
-  waterTempCelsius: 28,
+  fishCount: 1000,
+  initialAvgWeightGrams: 600,
+  waterTempCelsius: 27,
   ph: 7.2,
   alkalinityMgLCaCO3: 100,
   dailyFeedRatePercent: 3.0,
@@ -91,7 +91,7 @@ export function WizardPage() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedTankId, setSelectedTankId] = useState<string>('');
   const [batch, setBatch] = useState<BatchConfig>(DEFAULT_BATCH);
-  const [durationMinutes, setDurationMinutes] = useState<number>(120);
+  const [durationMinutes, setDurationMinutes] = useState<number>(720);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [scheduledFaults, setScheduledFaults] = useState<ScheduledFault[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -116,7 +116,11 @@ export function WizardPage() {
       ? 'Acima da capacidade'
       : densityStatus === 'WARNING'
         ? 'Próxima do limite'
-        : 'Densidade ideal';
+        : 'Estável';
+
+  const durationHours = Number.isFinite(durationMinutes)
+    ? Number((durationMinutes / 60).toFixed(2))
+    : '';
 
   const createRunMutation = useMutation({
     mutationFn: () => {
@@ -149,6 +153,17 @@ export function WizardPage() {
     });
   }
 
+  function handleHoursInputChange(rawValue: string) {
+    if (rawValue.trim() === '') {
+      setDurationMinutes(0);
+      setErrors({});
+      return;
+    }
+    const hours = Number(rawValue);
+    setDurationMinutes(Number.isFinite(hours) ? Math.round(hours * 60) : 0);
+    setErrors({});
+  }
+
   function validateStep(currentStep: 1 | 2 | 3): boolean {
     const result = validateRunInput({
       durationSimulatedMinutes: durationMinutes,
@@ -165,6 +180,7 @@ export function WizardPage() {
         'dailyFeedRatePercent',
         'feedMealsPerDay',
         'proteinPercent',
+        'durationSimulatedMinutes',
       ],
       3: ['durationSimulatedMinutes'],
     };
@@ -234,53 +250,48 @@ export function WizardPage() {
 
   return (
     <PageShell>
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="space-y-1">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-text-secondary hover:text-brand-primary"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden={true} />
-            <span>Voltar ao início</span>
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
-            Configuração Personalizada
-          </h1>
-          <p className="text-sm text-text-secondary">
-            Parametrize tanque, lote de tilápias, qualidade inicial da água e
-            falhas programadas em três etapas.
-          </p>
-        </div>
+      <div className="space-y-6">
+        <Card className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <Link
+              to="/"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden={true} />
+              <span>Sair</span>
+            </Link>
 
-        <nav aria-label="Etapas da configuração">
-          <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {STEPS.map((item) => {
-              const isCurrent = step === item.id;
-              const isCompleted = step > item.id;
-              return (
-                <li
-                  key={item.id}
-                  className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium ${
-                    isCurrent
-                      ? 'border-brand-primary bg-brand-subtle text-brand-primary'
-                      : isCompleted
-                        ? 'border-status-stable-fg/30 bg-status-stable-bg text-status-stable-fg'
-                        : 'border-border-default bg-bg-surface text-text-muted'
-                  }`}
-                >
-                  {isCompleted ? (
-                    <Check className="h-4 w-4 shrink-0" aria-hidden={true} />
-                  ) : (
-                    <span className="font-mono text-xs">{item.id}.</span>
-                  )}
-                  <span className="truncate">
-                    {item.label.replace(/^\d+\.\s*/, '')}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+            <h1 className="text-base font-semibold tracking-tight text-text-primary">
+              Monte seu cenário personalizado
+            </h1>
+          </div>
+
+          <nav aria-label="Etapas da configuração">
+            <ol className="flex flex-wrap items-center gap-2">
+              {STEPS.map((item) => {
+                const isCurrent = step === item.id;
+                const isCompleted = step > item.id;
+                return (
+                  <li
+                    key={item.id}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                      isCurrent
+                        ? 'border-brand-primary bg-brand-subtle text-brand-primary'
+                        : isCompleted
+                          ? 'border-status-stable-fg/30 bg-status-stable-bg text-status-stable-fg'
+                          : 'border-border-default bg-bg-subtle text-text-secondary'
+                    }`}
+                  >
+                    {isCompleted && (
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                    )}
+                    <span>{item.label}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        </Card>
 
         {isLoadingTanks && (
           <Card variant="subtle" className="py-10 text-center text-sm text-text-secondary">
@@ -300,258 +311,247 @@ export function WizardPage() {
         {!isLoadingTanks && !isTanksError && selectedTank && (
           <Card className="space-y-6">
             {step === 1 && (
-              <div className="space-y-6">
-                <div className="space-y-4">
-                  <SelectField
-                    label="Tanque de cultivo"
-                    value={selectedTank.id}
-                    onChange={(e) => setSelectedTankId(e.target.value)}
-                    options={(tanks ?? []).map((tank) => ({
-                      value: tank.id,
-                      label: `${tank.name} (${tank.volumeM3} m³ · máx ${tank.maxDensityKgM3} kg/m³)`,
-                    }))}
-                  />
+              <div className="space-y-5">
+                <h2 className="text-base font-semibold text-text-primary">
+                  1. Escolha o tanque e a quantidade de peixes
+                </h2>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <FieldLabelWithHelp
-                        label="Orientação de estocagem"
-                        helpText="Quantidade total de peixes no tanque. Impacta diretamente o consumo de oxigênio dissolvido e a produção de amônia."
-                      />
-                      <InputField
-                        label="Quantidade de peixes"
-                        type="number"
-                        min={1}
-                        value={Number.isFinite(batch.fishCount) ? batch.fishCount : ''}
-                        onChange={(e) =>
-                          updateBatchField('fishCount', Number(e.target.value))
-                        }
-                        error={errors.fishCount}
-                      />
-                    </div>
+                <SelectField
+                  label="Tanque de Cultivo"
+                  value={selectedTank.id}
+                  onChange={(e) => setSelectedTankId(e.target.value)}
+                  options={(tanks ?? []).map((tank) => ({
+                    value: tank.id,
+                    label: `${tank.name} · ${tank.volumeM3} m³ (máx. ${tank.maxDensityKgM3} kg/m³)`,
+                  }))}
+                />
 
-                    <div className="space-y-1.5">
-                      <FieldLabelWithHelp
-                        label="Biomassa unitária"
-                        helpText="Peso médio individual no início da simulação (gramas). Multiplicado pela quantidade define a biomassa total."
-                      />
-                      <InputField
-                        label="Peso médio inicial (g)"
-                        type="number"
-                        min={1}
-                        value={
-                          Number.isFinite(batch.initialAvgWeightGrams)
-                            ? batch.initialAvgWeightGrams
-                            : ''
-                        }
-                        onChange={(e) =>
-                          updateBatchField(
-                            'initialAvgWeightGrams',
-                            Number(e.target.value)
-                          )
-                        }
-                        error={errors.initialAvgWeightGrams}
-                      />
-                    </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Estocagem"
+                      helpText="Quantidade total de peixes no tanque. Impacta diretamente o consumo de oxigênio dissolvido e a produção de amônia."
+                    />
+                    <InputField
+                      label="Quantidade de Peixes"
+                      type="number"
+                      min={1}
+                      suffix="peixes"
+                      hint="Mínimo: 10 peixes"
+                      value={Number.isFinite(batch.fishCount) ? batch.fishCount : ''}
+                      onChange={(e) =>
+                        updateBatchField('fishCount', Number(e.target.value))
+                      }
+                      error={errors.fishCount}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Biomassa unitária"
+                      helpText="Peso médio individual no início da simulação (gramas). Multiplicado pela quantidade define a biomassa total."
+                    />
+                    <InputField
+                      label="Peso Médio Inicial"
+                      type="number"
+                      min={1}
+                      suffix="g"
+                      hint="Fase engorda (585–1000 g)"
+                      value={
+                        Number.isFinite(batch.initialAvgWeightGrams)
+                          ? batch.initialAvgWeightGrams
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField(
+                          'initialAvgWeightGrams',
+                          Number(e.target.value)
+                        )
+                      }
+                      error={errors.initialAvgWeightGrams}
+                    />
                   </div>
                 </div>
 
-                <Card variant="subtle" className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-medium text-text-primary">
-                        Densidade projetada no tanque
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-default bg-bg-subtle px-4 py-3">
+                  <div className="flex items-center gap-2 text-xs text-text-primary">
+                    <span>
+                      Densidade inicial calculada:{' '}
+                      <strong className="font-mono font-semibold">
+                        {projectedDensity.toFixed(1).replace('.', ',')} kg/m³
+                      </strong>{' '}
+                      <span className="text-text-secondary">
+                        (limite do tanque: {selectedTank.maxDensityKgM3} kg/m³)
                       </span>
-                      <HelpTooltip text="Cálculo preventivo: (peixes × peso médio) ÷ volume do tanque. Densidades acima da capacidade elevam o risco de hipóxia." />
-                    </div>
-                    <StatusBadge
-                      status={densityStatus}
-                      label={densityBadgeLabel}
-                    />
-                  </div>
-                  <p className="font-mono text-xl font-semibold text-text-primary">
-                    {projectedDensity.toFixed(2)} kg/m³{' '}
-                    <span className="text-xs font-normal text-text-muted">
-                      (limite do tanque: {selectedTank.maxDensityKgM3} kg/m³)
                     </span>
-                  </p>
-                </Card>
+                    <HelpTooltip text="Cálculo preventivo: (peixes × peso médio) ÷ volume do tanque. Densidades acima da capacidade elevam o risco de hipóxia." />
+                  </div>
+
+                  <StatusBadge
+                    status={densityStatus}
+                    label={densityBadgeLabel}
+                  />
+                </div>
               </div>
             )}
 
             {step === 2 && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <FieldLabelWithHelp
-                    label="Faixa térmica"
-                    helpText="Para tilápia-do-nilo, a faixa de conforto térmico situa-se entre 26 °C e 30 °C. Temperaturas elevadas reduzem a solubilidade do oxigênio."
-                  />
-                  <InputField
-                    label="Temperatura da água (°C)"
-                    type="number"
-                    step="0.5"
-                    value={
-                      Number.isFinite(batch.waterTempCelsius)
-                        ? batch.waterTempCelsius
-                        : ''
-                    }
-                    onChange={(e) =>
-                      updateBatchField(
-                        'waterTempCelsius',
-                        Number(e.target.value)
-                      )
-                    }
-                    error={errors.waterTempCelsius}
-                  />
-                </div>
+              <div className="space-y-6">
+                <h2 className="text-base font-semibold text-text-primary">
+                  2. Defina o manejo e a duração
+                </h2>
 
-                <div className="space-y-1.5">
-                  <FieldLabelWithHelp
-                    label="Equilíbrio ácido-base"
-                    helpText="O pH influencia diretamente a fração tóxica de amônia não-ionizada (NH₃) e a eficiência do biofiltro."
-                  />
-                  <InputField
-                    label="pH inicial"
-                    type="number"
-                    step="0.1"
-                    value={Number.isFinite(batch.ph) ? batch.ph : ''}
-                    onChange={(e) =>
-                      updateBatchField('ph', Number(e.target.value))
-                    }
-                    error={errors.ph}
-                  />
-                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Faixa térmica"
+                      helpText="Para tilápia-do-nilo, a faixa de conforto térmico situa-se entre 26 °C e 30 °C. Temperaturas elevadas reduzem a solubilidade do oxigênio."
+                    />
+                    <InputField
+                      label="Temperatura da água"
+                      type="number"
+                      step="0.5"
+                      suffix="°C"
+                      value={
+                        Number.isFinite(batch.waterTempCelsius)
+                          ? batch.waterTempCelsius
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField(
+                          'waterTempCelsius',
+                          Number(e.target.value)
+                        )
+                      }
+                      error={errors.waterTempCelsius}
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  <FieldLabelWithHelp
-                    label="Capacidade tampão"
-                    helpText="Alcalinidade (mg/L CaCO₃) estabiliza o pH durante a nitrificação no biofiltro."
-                  />
-                  <InputField
-                    label="Alcalinidade (mg/L CaCO₃)"
-                    type="number"
-                    min={0}
-                    value={
-                      Number.isFinite(batch.alkalinityMgLCaCO3)
-                        ? batch.alkalinityMgLCaCO3
-                        : ''
-                    }
-                    onChange={(e) =>
-                      updateBatchField(
-                        'alkalinityMgLCaCO3',
-                        Number(e.target.value)
-                      )
-                    }
-                    error={errors.alkalinityMgLCaCO3}
-                  />
-                </div>
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Equilíbrio ácido-base"
+                      helpText="O pH influencia diretamente a fração tóxica de amônia não-ionizada (NH₃) e a eficiência do biofiltro."
+                    />
+                    <InputField
+                      label="pH inicial"
+                      type="number"
+                      step="0.1"
+                      value={Number.isFinite(batch.ph) ? batch.ph : ''}
+                      onChange={(e) =>
+                        updateBatchField('ph', Number(e.target.value))
+                      }
+                      error={errors.ph}
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  <FieldLabelWithHelp
-                    label="Oferta de ração"
-                    helpText="Percentual da biomassa viva ofertado em ração por dia (% PV/dia). Excesso eleva amônia e demanda de oxigênio."
-                  />
-                  <InputField
-                    label="Taxa de arraçoamento (% PV/dia)"
-                    type="number"
-                    step="0.1"
-                    min={0}
-                    value={
-                      Number.isFinite(batch.dailyFeedRatePercent)
-                        ? batch.dailyFeedRatePercent
-                        : ''
-                    }
-                    onChange={(e) =>
-                      updateBatchField(
-                        'dailyFeedRatePercent',
-                        Number(e.target.value)
-                      )
-                    }
-                    error={errors.dailyFeedRatePercent}
-                  />
-                </div>
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Capacidade tampão"
+                      helpText="Alcalinidade (mg/L CaCO₃) estabiliza o pH durante a nitrificação no biofiltro."
+                    />
+                    <InputField
+                      label="Alcalinidade"
+                      type="number"
+                      min={0}
+                      suffix="mg/L"
+                      value={
+                        Number.isFinite(batch.alkalinityMgLCaCO3)
+                          ? batch.alkalinityMgLCaCO3
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField(
+                          'alkalinityMgLCaCO3',
+                          Number(e.target.value)
+                        )
+                      }
+                      error={errors.alkalinityMgLCaCO3}
+                    />
+                  </div>
 
-                <InputField
-                  label="Tratos diários"
-                  type="number"
-                  min={1}
-                  value={
-                    Number.isFinite(batch.feedMealsPerDay)
-                      ? batch.feedMealsPerDay
-                      : ''
-                  }
-                  onChange={(e) =>
-                    updateBatchField('feedMealsPerDay', Number(e.target.value))
-                  }
-                  error={errors.feedMealsPerDay}
-                />
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Oferta de ração"
+                      helpText="Percentual da biomassa viva ofertado em ração por dia (% PV/dia). Excesso eleva amônia e demanda de oxigênio."
+                    />
+                    <InputField
+                      label="Taxa de arraçoamento"
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      suffix="%/dia"
+                      value={
+                        Number.isFinite(batch.dailyFeedRatePercent)
+                          ? batch.dailyFeedRatePercent
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField(
+                          'dailyFeedRatePercent',
+                          Number(e.target.value)
+                        )
+                      }
+                      error={errors.dailyFeedRatePercent}
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  <FieldLabelWithHelp
-                    label="Composição proteica"
-                    helpText="Percentual de proteína bruta da ração. Maior teor proteico aumenta excreção de nitrogênio amoniacal."
-                  />
                   <InputField
-                    label="Proteína da ração (%)"
+                    label="Tratos diários"
                     type="number"
                     min={1}
-                    max={100}
+                    suffix="x/dia"
                     value={
-                      Number.isFinite(batch.proteinPercent)
-                        ? batch.proteinPercent
+                      Number.isFinite(batch.feedMealsPerDay)
+                        ? batch.feedMealsPerDay
                         : ''
                     }
                     onChange={(e) =>
-                      updateBatchField('proteinPercent', Number(e.target.value))
+                      updateBatchField('feedMealsPerDay', Number(e.target.value))
                     }
-                    error={errors.proteinPercent}
+                    error={errors.feedMealsPerDay}
                   />
-                </div>
-              </div>
-            )}
 
-            {step === 3 && (
-              <div className="space-y-6">
-                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Composição proteica"
+                      helpText="Percentual de proteína bruta da ração. Maior teor proteico aumenta excreção de nitrogênio amoniacal."
+                    />
+                    <InputField
+                      label="Proteína da ração"
+                      type="number"
+                      min={1}
+                      max={100}
+                      suffix="%"
+                      value={
+                        Number.isFinite(batch.proteinPercent)
+                          ? batch.proteinPercent
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField('proteinPercent', Number(e.target.value))
+                      }
+                      error={errors.proteinPercent}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-border-default pt-4">
                   <div className="flex items-center gap-1.5">
                     <span className="text-sm font-medium text-text-primary">
-                      Duração simulada
+                      Duração e velocidade
                     </span>
                     <HelpTooltip text="Tempo total simulado no tanque. Falhas programadas devem iniciar antes do término." />
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2">
-                    {DURATION_PRESETS.map((opt) => (
-                      <Button
-                        key={opt.minutes}
-                        variant={
-                          durationMinutes === opt.minutes
-                            ? 'primary'
-                            : 'secondary'
-                        }
-                        size="sm"
-                        onClick={() => {
-                          setDurationMinutes(opt.minutes);
-                          setErrors({});
-                        }}
-                      >
-                        {opt.label}
-                      </Button>
-                    ))}
-                  </div>
-
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <InputField
-                      label="Duração manual (minutos)"
+                      label="Tempo total da simulação"
                       type="number"
-                      min={1}
-                      value={
-                        Number.isFinite(durationMinutes) ? durationMinutes : ''
-                      }
-                      onChange={(e) => {
-                        setDurationMinutes(Number(e.target.value));
-                        setErrors({});
-                      }}
+                      min={0.1}
+                      step="any"
+                      suffix="horas"
+                      value={durationHours}
+                      onChange={(e) => handleHoursInputChange(e.target.value)}
                       error={errors.durationSimulatedMinutes}
                     />
 
@@ -575,9 +575,54 @@ export function WizardPage() {
                       </div>
                     </div>
                   </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {DURATION_PRESETS.map((opt) => (
+                      <Button
+                        key={opt.minutes}
+                        variant={
+                          durationMinutes === opt.minutes
+                            ? 'primary'
+                            : 'secondary'
+                        }
+                        size="sm"
+                        onClick={() => {
+                          setDurationMinutes(opt.minutes);
+                          setErrors({});
+                        }}
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-6">
+                <h2 className="text-base font-semibold text-text-primary">
+                  3. Falhas programadas e revisão
+                </h2>
+
+                <div className="rounded-lg border border-border-default bg-bg-subtle p-4 text-xs text-text-secondary space-y-1">
+                  <p>
+                    <strong className="text-text-primary">Tanque e Lote:</strong>{' '}
+                    {selectedTank.name} ({selectedTank.volumeM3} m³) · {batch.fishCount}{' '}
+                    peixes ({batch.initialAvgWeightGrams} g) · Densidade{' '}
+                    <span className="font-mono font-semibold text-text-primary">
+                      {projectedDensity.toFixed(1).replace('.', ',')} kg/m³
+                    </span>
+                  </p>
+                  <p>
+                    <strong className="text-text-primary">Água e Manejo:</strong>{' '}
+                    {batch.waterTempCelsius} °C · pH {batch.ph} · Ração{' '}
+                    {batch.dailyFeedRatePercent}%/dia · Duração{' '}
+                    {(durationMinutes / 60).toFixed(1).replace('.0', '')} horas ({speedMultiplier}x)
+                  </p>
                 </div>
 
-                <div className="space-y-3 border-t border-border-default pt-4">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium text-text-primary">
                       Falhas programadas ({scheduledFaults.length})
@@ -621,6 +666,7 @@ export function WizardPage() {
                               label="Início (min)"
                               type="number"
                               min={0}
+                              suffix="min"
                               value={
                                 Number.isFinite(fault.startMinute)
                                   ? fault.startMinute
@@ -641,6 +687,7 @@ export function WizardPage() {
                               label="Duração (min)"
                               type="number"
                               min={1}
+                              suffix="min"
                               value={fault.durationMinutes ?? ''}
                               onChange={(e) =>
                                 handleUpdateFault(index, {
@@ -681,34 +728,47 @@ export function WizardPage() {
               </div>
             )}
 
-            <div className="flex items-center justify-between border-t border-border-default pt-4">
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  if (step === 2) setStep(1);
-                  else if (step === 3) setStep(2);
-                }}
-                disabled={step === 1}
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden={true} />
-                <span>Etapa anterior</span>
-              </Button>
+            <div
+              className={`flex items-center pt-2 ${
+                step > 1 ? 'justify-between' : 'justify-end'
+              }`}
+            >
+              {step > 1 && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    if (step === 2) setStep(1);
+                    else if (step === 3) setStep(2);
+                  }}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden={true} />
+                  <span>Anterior</span>
+                </Button>
+              )}
 
-              {step < 3 ? (
+              {step === 1 && (
                 <Button onClick={handleNextStep}>
-                  <span>Próxima etapa</span>
+                  <span>Próxima etapa: Manejo e Duração</span>
                   <ArrowRight className="h-4 w-4" aria-hidden={true} />
                 </Button>
-              ) : (
+              )}
+
+              {step === 2 && (
+                <Button onClick={handleNextStep}>
+                  <span>Próxima etapa: Falhas e Revisão</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden={true} />
+                </Button>
+              )}
+
+              {step === 3 && (
                 <Button
                   onClick={handleSubmit}
                   disabled={createRunMutation.isPending}
                 >
-                  <Play className="h-4 w-4" aria-hidden={true} />
                   <span>
                     {createRunMutation.isPending
                       ? 'Iniciando simulação...'
-                      : 'Iniciar simulação'}
+                      : 'Iniciar Simulação'}
                   </span>
                 </Button>
               )}

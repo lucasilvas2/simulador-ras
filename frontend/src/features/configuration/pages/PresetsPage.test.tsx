@@ -116,9 +116,9 @@ describe('PresetsPage', () => {
 
     fireEvent.click(blackoutCard);
 
-    // Select 4h duration preset (240 min)
-    const duration4h = screen.getByRole('button', { name: '4h' });
-    fireEvent.click(duration4h);
+    // Select 12 horas duration preset (720 min)
+    const duration12h = screen.getByRole('button', { name: '12 horas' });
+    fireEvent.click(duration12h);
 
     const startButton = screen.getByRole('button', {
       name: /iniciar simulação/i,
@@ -131,7 +131,7 @@ describe('PresetsPage', () => {
 
     expect(capturedCreateBody).toEqual({
       presetId: 'preset-blackout',
-      durationSimulatedMinutes: 240,
+      durationSimulatedMinutes: 720,
     });
   });
 
@@ -143,9 +143,9 @@ describe('PresetsPage', () => {
     });
     fireEvent.click(blackoutCard);
 
-    // Blackout fault starts at minute 45; choosing 30m (30 min) must block submit
-    const duration30m = screen.getByRole('button', { name: '30m' });
-    fireEvent.click(duration30m);
+    // Blackout fault starts at minute 45; entering 0.5 hours (30 min) must block submit
+    const hoursInput = screen.getByLabelText(/tempo total da simulação/i);
+    fireEvent.change(hoursInput, { target: { value: '0.5' } });
 
     const startButton = screen.getByRole('button', {
       name: /iniciar simulação/i,
