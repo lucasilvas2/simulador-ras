@@ -45,6 +45,7 @@ type RunInput struct {
 	PH                       float64
 	AlkalinityMgLCaCO3       float64
 	FeedMealsPerDay          int
+	MealMinutesOfDay         []int
 	ProteinPercent           float64
 	ScheduledFaults          []ScheduledFaultInput
 }

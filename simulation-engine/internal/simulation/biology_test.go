@@ -199,3 +199,57 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 		t.Fatalf("expected CO2 to rise during outage: outage=%.2f stable=%.2f", outage.Co2MgL, stable.Co2MgL)
 	}
 }
+
+func TestResolveMealMinutes(t *testing.T) {
+	// 1x/dia -> centro da janela diurna (12h00 = 720)
+	single := ResolveMealMinutes(1, nil)
+	if len(single) != 1 || single[0] != 720 {
+		t.Fatalf("expected [720], got %v", single)
+	}
+
+	// 4x/dia -> 07h00, 11h00, 15h00, 19h00
+	four := ResolveMealMinutes(4, nil)
+	expectedFour := []int{420, 660, 900, 1140}
+	if len(four) != len(expectedFour) {
+		t.Fatalf("expected %v, got %v", expectedFour, four)
+	}
+	for i := range expectedFour {
+		if four[i] != expectedFour[i] {
+			t.Fatalf("index %d: expected %d, got %d", i, expectedFour[i], four[i])
+		}
+	}
+
+	// Horários customizados (incluindo noturno) são preservados e ordenados sem duplicatas
+	custom := ResolveMealMinutes(2, []int{1380, 60, 60, -5, 1440})
+	expectedCustom := []int{60, 1380}
+	if len(custom) != len(expectedCustom) {
+		t.Fatalf("expected %v, got %v", expectedCustom, custom)
+	}
+	for i := range expectedCustom {
+		if custom[i] != expectedCustom[i] {
+			t.Fatalf("index %d: expected %d, got %d", i, expectedCustom[i], custom[i])
+		}
+	}
+
+	// Custom inválido faz fallback para feedMealsPerDay; feedMealsPerDay <= 0 assume 1
+	fallback := ResolveMealMinutes(0, []int{-1, 1440})
+	if len(fallback) != 1 || fallback[0] != 720 {
+		t.Fatalf("expected fallback [720], got %v", fallback)
+	}
+}
+
+func TestIsMealMinute(t *testing.T) {
+	meals := []int{420, 900}
+	if !isMealMinute(420, meals) {
+		t.Fatal("expected minute 420 to be a meal minute")
+	}
+	if !isMealMinute(1440+900, meals) {
+		t.Fatal("expected day-wrapped minute 2340 to match 900")
+	}
+	if isMealMinute(421, meals) {
+		t.Fatal("expected minute 421 not to be a meal minute")
+	}
+	if isMealMinute(420, nil) {
+		t.Fatal("expected empty meal schedule to return false")
+	}
+}

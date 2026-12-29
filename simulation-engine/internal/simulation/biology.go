@@ -3,6 +3,7 @@ package simulation
 import (
 	"fmt"
 	"math"
+	"sort"
 )
 
 // CalculateBiomassKg calcula a biomassa total em kg: B = (N * W_avg) / 1000.
@@ -331,4 +332,58 @@ func stepMortalityAndMetrics(state SimulationState) SimulationState {
 	}
 	state.Fcr = CalculateFCR(state.CumulativeFeedKg, state.InitialBiomassKg, state.BiomassKg)
 	return state
+}
+
+const (
+	defaultMealWindowStartMin = 420  // 07h00
+	defaultMealWindowEndMin   = 1140 // 19h00
+	defaultSingleMealMin      = 720  // 12h00
+)
+
+// ResolveMealMinutes retorna os minutos do dia (0..1439) em que os tratos ocorrem.
+// Quando customMinutes contém ao menos um minuto válido, ele prevalece sobre feedMealsPerDay.
+func ResolveMealMinutes(feedMealsPerDay int, customMinutes []int) []int {
+	if len(customMinutes) > 0 {
+		seen := make(map[int]struct{}, len(customMinutes))
+		resolved := make([]int, 0, len(customMinutes))
+		for _, m := range customMinutes {
+			if m < 0 || m >= 1440 {
+				continue
+			}
+			if _, ok := seen[m]; ok {
+				continue
+			}
+			seen[m] = struct{}{}
+			resolved = append(resolved, m)
+		}
+		if len(resolved) > 0 {
+			sort.Ints(resolved)
+			return resolved
+		}
+	}
+
+	meals := feedMealsPerDay
+	if meals <= 0 {
+		meals = 1
+	}
+	if meals == 1 {
+		return []int{defaultSingleMealMin}
+	}
+
+	span := defaultMealWindowEndMin - defaultMealWindowStartMin
+	resolved := make([]int, meals)
+	for i := 0; i < meals; i++ {
+		resolved[i] = defaultMealWindowStartMin + (i*span)/(meals-1)
+	}
+	return resolved
+}
+
+func isMealMinute(simulatedMinute int, mealMinutes []int) bool {
+	minuteOfDay := ((simulatedMinute % 1440) + 1440) % 1440
+	for _, m := range mealMinutes {
+		if m == minuteOfDay {
+			return true
+		}
+	}
+	return false
 }
