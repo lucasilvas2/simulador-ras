@@ -76,32 +76,68 @@ export function TelemetryCharts({
         aria-busy="true"
         aria-label="Carregando gráficos de telemetria"
       >
-        {(['Oxigênio Dissolvido (mg/L)', 'Biomassa Viva (kg) e Mortalidade', 'Amônia (mg/L) e Temperatura (°C)'] as const).map(
-          (title, idx) => (
-            <Card
-              key={title}
-              className={
-                compact && idx === 0
-                  ? 'flex flex-col space-y-2 lg:h-[296px]'
-                  : 'space-y-3'
-              }
+        {(
+          [
+            'Oxigênio Dissolvido (mg/L)',
+            'Biomassa Viva (kg) e Mortalidade',
+            'Amônia (mg/L) e Temperatura (°C)',
+          ] as const
+        ).map((title, idx) => (
+          <Card
+            key={title}
+            className={
+              compact && idx === 0
+                ? 'flex flex-col space-y-2 lg:h-[296px]'
+                : 'space-y-3'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-text-primary">
+                {title}
+              </h3>
+              <span className="font-mono text-xs text-text-muted">
+                {idx === 0
+                  ? 'Conectando ao stream e aguardando primeiros pontos...'
+                  : 'Aguardando telemetria...'}
+              </span>
+            </div>
+            <div
+              className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton relative w-full overflow-hidden rounded-lg border border-border-default/50`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-text-primary">
-                  {title}
-                </h3>
-                <span className="font-mono text-xs text-text-muted">
-                  {idx === 0
-                    ? 'Conectando ao stream e aguardando primeiros pontos...'
-                    : 'Aguardando telemetria...'}
-                </span>
-              </div>
-              <div
-                className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton w-full rounded-lg`}
-              />
-            </Card>
-          )
-        )}
+              <svg
+                aria-hidden={true}
+                viewBox="0 0 400 100"
+                preserveAspectRatio="none"
+                className="h-full w-full opacity-35"
+              >
+                <line
+                  x1="0"
+                  y1="35"
+                  x2="400"
+                  y2="35"
+                  stroke="var(--brand-primary)"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+                <line
+                  x1="0"
+                  y1="70"
+                  x2="400"
+                  y2="70"
+                  stroke="var(--border-strong)"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+                <path
+                  d="M0 52 Q 100 44, 200 50 T 400 46"
+                  fill="none"
+                  stroke="var(--brand-primary)"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            </div>
+          </Card>
+        ))}
       </div>
     );
   }

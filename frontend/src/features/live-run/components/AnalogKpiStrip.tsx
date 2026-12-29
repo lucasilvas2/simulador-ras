@@ -112,16 +112,23 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
             </span>
             {item.status && <StatusBadge status={item.status} />}
           </div>
-          <p className="font-mono text-xl font-bold text-text-primary">
-            {latestPoint ? (
-              <span className="ras-fade-in inline-block">{item.value}</span>
-            ) : (
-              <span
-                aria-hidden={true}
-                className="ras-skeleton inline-block h-7 w-24 rounded align-middle"
-              />
-            )}
-          </p>
+          <div className="grid items-center font-mono text-xl font-bold text-text-primary">
+            <span
+              aria-hidden={Boolean(latestPoint)}
+              className={cn(
+                'ras-skeleton col-start-1 row-start-1 inline-block h-7 w-24 rounded transition-opacity duration-500 ease-out',
+                latestPoint ? 'pointer-events-none opacity-0' : 'opacity-100'
+              )}
+            />
+            <span
+              className={cn(
+                'col-start-1 row-start-1 transition-opacity duration-500 ease-out',
+                latestPoint ? 'opacity-100' : 'opacity-0'
+              )}
+            >
+              {latestPoint ? item.value : ''}
+            </span>
+          </div>
           <div
             role="progressbar"
             aria-label={item.label}
