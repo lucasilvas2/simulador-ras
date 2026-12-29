@@ -50,7 +50,11 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
   const ammoniaStatus = latestPoint
     ? classifyAmmonia(latestPoint.nh3MgL)
     : null;
-  const caStatus = latestPoint ? classifyFeedConversion(latestPoint.fcr) : null;
+  const hasFcr = Boolean(latestPoint && latestPoint.fcr > 0);
+  const caStatus =
+    latestPoint && latestPoint.fcr > 0
+      ? classifyFeedConversion(latestPoint.fcr)
+      : null;
 
   const densityLabel =
     latestPoint && volumeM3 && volumeM3 > 0
@@ -89,10 +93,13 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
     },
     {
       label: 'Conversão Alimentar (CA)',
-      value: latestPoint ? latestPoint.fcr.toFixed(2).replace('.', ',') : '—',
+      value:
+        latestPoint && hasFcr
+          ? latestPoint.fcr.toFixed(2).replace('.', ',')
+          : '—',
       hint: 'Ideal ≤ 1,3 · Crítico > 1,5',
       status: caStatus,
-      pct: latestPoint ? clampPct(latestPoint.fcr, 0.8, 2.5) : 0,
+      pct: latestPoint && hasFcr ? clampPct(latestPoint.fcr, 0.8, 2.5) : 0,
     },
   ];
 
