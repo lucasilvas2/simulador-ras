@@ -137,7 +137,11 @@ export function LiveRunPage() {
     snapshot?.config.scheduledFaults ?? [],
     events,
     currentMinute,
-    isTerminal
+    isTerminal,
+    {
+      batch: snapshot?.config.batch,
+      durationSimulatedMinutes: snapshot?.config.durationSimulatedMinutes,
+    }
   );
   const nextScheduledItem =
     timelineItems.find((item) => item.status === 'SCHEDULED') ?? null;
@@ -152,7 +156,9 @@ export function LiveRunPage() {
     .reverse()
     .find(
       (ev) =>
-        (ev.action === 'CANCEL_SCHEDULED' || ev.kind === 'CANCEL_SCHEDULED') &&
+        (ev.action === 'CANCEL_SCHEDULED' ||
+          ev.kind === 'CANCEL_SCHEDULED' ||
+          ev.action === 'CANCEL_NEXT_MEAL') &&
         ev.status === 'REJECTED'
     );
   const latestCancelRejection = latestCancelRejectionEvent
@@ -200,6 +206,7 @@ export function LiveRunPage() {
             tank={snapshot?.tank ?? null}
             events={events}
             currentMinute={currentMinute}
+            feedMealsPerDay={snapshot?.config.batch?.feedMealsPerDay}
             className="lg:h-[296px]"
           />
           <ActionTimelineCard
