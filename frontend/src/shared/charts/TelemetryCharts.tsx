@@ -19,13 +19,21 @@ export interface FaultWindow {
   label: string;
 }
 
+export interface TelemetryEventMarker {
+  minute: number;
+  label: string;
+  kind: string;
+}
+
 export type TelemetryChartKey = 'od' | 'biomass' | 'ammonia';
 
 export interface TelemetryChartsProps {
   points: TelemetryPoint[];
   syncId?: string;
   faultWindows?: FaultWindow[];
+  eventMarkers?: TelemetryEventMarker[];
   visibleCharts?: TelemetryChartKey[];
+  compact?: boolean;
 }
 
 interface ChartPoint extends TelemetryPoint {
@@ -38,12 +46,35 @@ function formatHourTick(minute: number): string {
   return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
 }
 
+function renderEventMarkers(
+  eventMarkers: TelemetryEventMarker[],
+  chartPrefix: string
+) {
+  return eventMarkers.map((marker, idx) => (
+    <ReferenceLine
+      key={`${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`}
+      x={marker.minute}
+      stroke="var(--brand-primary)"
+      strokeDasharray="3 3"
+      label={{
+        value: marker.label,
+        position: 'insideTopRight',
+        fill: 'var(--text-secondary)',
+        fontSize: 10,
+      }}
+    />
+  ));
+}
+
 export function TelemetryCharts({
   points,
   syncId = 'ras-live',
   faultWindows = [],
+  eventMarkers = [],
   visibleCharts = ['od', 'biomass', 'ammonia'],
+  compact = false,
 }: TelemetryChartsProps) {
+  const chartHeightClass = compact ? 'h-44' : 'h-56';
   if (points.length === 0) {
     return (
       <Card>
@@ -81,13 +112,14 @@ export function TelemetryCharts({
               Ideal ≥ 5,0 mg/L · Crítico &lt; 3,0 mg/L
             </span>
           </div>
-          <div className="h-56 w-full">
+          <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'od')}
                 <ReferenceArea
                   y1={0}
                   y2={3}
@@ -180,13 +212,14 @@ export function TelemetryCharts({
               Série temporal simulada
             </span>
           </div>
-          <div className="h-52 w-full">
+          <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'bio')}
                 {faultWindows.map((window, idx) => (
                   <ReferenceArea
                     key={`bio-${window.startMinute}-${window.endMinute}-${idx}`}
@@ -271,13 +304,14 @@ export function TelemetryCharts({
               Série temporal simulada
             </span>
           </div>
-          <div className="h-52 w-full">
+          <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'nh3')}
                 {faultWindows.map((window, idx) => (
                   <ReferenceArea
                     key={`nh3-${window.startMinute}-${window.endMinute}-${idx}`}

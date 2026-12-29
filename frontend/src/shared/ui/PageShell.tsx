@@ -5,11 +5,17 @@ import { cn } from './cn';
 export interface PageShellProps {
   children: ReactNode;
   className?: string;
+  wide?: boolean;
 }
 
-export function AppHeader() {
+export function AppHeader({ wide }: { wide?: boolean }) {
   return (
-    <header className="mx-auto w-full max-w-[1118px] px-4 pt-6 sm:px-6">
+    <header
+      className={cn(
+        'mx-auto w-full px-4 sm:px-6',
+        wide ? 'max-w-[1440px] pt-3' : 'max-w-[1118px] pt-6'
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-default bg-bg-surface px-5 py-2.5">
         <Link
           to="/"
@@ -47,19 +53,20 @@ export function PortfolioFooter() {
   );
 }
 
-export function PageShell({ children, className }: PageShellProps) {
+export function PageShell({ children, className, wide }: PageShellProps) {
   return (
     <div className="flex min-h-screen flex-col bg-bg-canvas text-text-primary">
-      <AppHeader />
+      <AppHeader wide={wide} />
       <main
         className={cn(
-          'mx-auto w-full max-w-[1118px] flex-1 px-4 py-6 sm:px-6',
+          'mx-auto w-full flex-1 px-4 py-6 sm:px-6',
+          wide ? 'max-w-[1440px]' : 'max-w-[1118px]',
           className
         )}
       >
         {children}
       </main>
-      <PortfolioFooter />
+      {!wide && <PortfolioFooter />}
     </div>
   );
 }
