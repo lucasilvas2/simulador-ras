@@ -130,8 +130,53 @@ describe('PresetsPage', () => {
     });
 
     expect(capturedCreateBody).toEqual({
+      name: null,
       presetId: 'preset-blackout',
       durationSimulatedMinutes: 720,
+    });
+  });
+
+  it('sends trimmed simulation name when provided', async () => {
+    renderPresetsPage();
+
+    const nameInput = await screen.findByLabelText(/nome da simulação \(opcional\)/i);
+    fireEvent.change(nameInput, { target: { value: '  Teste Aeração 50%  ' } });
+
+    const startButton = screen.getByRole('button', {
+      name: /iniciar simulação/i,
+    });
+    fireEvent.click(startButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('Live Run View: run-123')).toBeInTheDocument();
+    });
+
+    expect(capturedCreateBody).toEqual({
+      name: 'Teste Aeração 50%',
+      presetId: 'preset-base',
+      durationSimulatedMinutes: 60,
+    });
+  });
+
+  it('sends name as null when simulation name has only spaces', async () => {
+    renderPresetsPage();
+
+    const nameInput = await screen.findByLabelText(/nome da simulação \(opcional\)/i);
+    fireEvent.change(nameInput, { target: { value: '   ' } });
+
+    const startButton = screen.getByRole('button', {
+      name: /iniciar simulação/i,
+    });
+    fireEvent.click(startButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('Live Run View: run-123')).toBeInTheDocument();
+    });
+
+    expect(capturedCreateBody).toEqual({
+      name: null,
+      presetId: 'preset-base',
+      durationSimulatedMinutes: 60,
     });
   });
 

@@ -79,6 +79,7 @@ export function PresetsPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [customDuration, setCustomDuration] = useState<number | null>(null);
+  const [simulationName, setSimulationName] = useState<string>('');
   const [validationErrors, setValidationErrors] = useState<
     Record<string, string>
   >({});
@@ -99,6 +100,7 @@ export function PresetsPage() {
         throw new Error('Selecione um cenário antes de iniciar.');
       }
       return runsApi.createRun({
+        name: simulationName.trim() || null,
         presetId: selectedPreset.id,
         durationSimulatedMinutes: effectiveDuration,
       });
@@ -328,6 +330,14 @@ export function PresetsPage() {
                 )}
 
                 <div className="space-y-3 rounded-lg border border-border-default bg-bg-surface p-4">
+                  <InputField
+                    label="Nome da simulação (opcional)"
+                    placeholder="Ex.: Teste Aeração 50% (se vazio, gera nome automático)"
+                    maxLength={120}
+                    value={simulationName}
+                    onChange={(e) => setSimulationName(e.target.value)}
+                  />
+
                   <InputField
                     label="Tempo total da simulação"
                     type="number"

@@ -113,6 +113,7 @@ export function WizardPage() {
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedTankId, setSelectedTankId] = useState<string>('');
+  const [simulationName, setSimulationName] = useState<string>('');
   const [batch, setBatch] = useState<BatchConfig>(DEFAULT_BATCH);
   const [durationMinutes, setDurationMinutes] = useState<number>(720);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
@@ -146,6 +147,7 @@ export function WizardPage() {
         throw new Error('Selecione um tanque antes de iniciar.');
       }
       return runsApi.createRun({
+        name: simulationName.trim() || null,
         tankId: selectedTank.id,
         batch,
         durationSimulatedMinutes: durationMinutes,
@@ -717,6 +719,14 @@ export function WizardPage() {
                     {(durationMinutes / 60).toFixed(1).replace('.0', '')} horas ({speedMultiplier}x)
                   </p>
                 </div>
+
+                <InputField
+                  label="Nome da simulação (opcional)"
+                  placeholder="Ex.: Teste Aeração 50% (se vazio, gera nome automático)"
+                  maxLength={120}
+                  value={simulationName}
+                  onChange={(e) => setSimulationName(e.target.value)}
+                />
 
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
