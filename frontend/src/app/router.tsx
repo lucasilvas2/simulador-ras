@@ -1,5 +1,7 @@
 import { createBrowserRouter, Link } from 'react-router-dom';
+import { PresetsPage } from '../features/configuration/pages/PresetsPage';
 import { WelcomePage } from '../features/configuration/pages/WelcomePage';
+import { WizardPage } from '../features/configuration/pages/WizardPage';
 import { MethodologyPage } from '../features/methodology/pages/MethodologyPage';
 import { Card } from '../shared/ui/Card';
 import { PageShell } from '../shared/ui/PageShell';
@@ -34,11 +36,11 @@ export const router = createBrowserRouter([
   },
   {
     path: '/cenarios',
-    element: <RoutePlaceholder title="Cenários Prontos" />,
+    element: <PresetsPage />,
   },
   {
     path: '/configurar',
-    element: <RoutePlaceholder title="Configuração Personalizada" />,
+    element: <WizardPage />,
   },
   {
     path: '/runs/:runId',
