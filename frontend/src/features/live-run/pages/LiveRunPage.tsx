@@ -193,13 +193,14 @@ export function LiveRunPage() {
         volumeM3={snapshot?.tank?.volumeM3 ?? null}
       />
 
-      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_1fr_340px]">
-        <div className="flex min-h-0 flex-col gap-3">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-12">
+        <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
           <TankSchematicCard
             latestPoint={latestPoint}
             tank={snapshot?.tank ?? null}
             events={events}
             currentMinute={currentMinute}
+            className="lg:h-[296px]"
           />
           <ActionTimelineCard
             runId={runId}
@@ -209,7 +210,7 @@ export function LiveRunPage() {
           />
         </div>
 
-        <div className="min-h-0 overflow-y-auto pr-1">
+        <div className="min-h-0 overflow-y-auto pr-1 lg:col-span-6">
           <TelemetryCharts
             points={points}
             syncId="ras-live"
@@ -219,11 +220,12 @@ export function LiveRunPage() {
           />
         </div>
 
-        <div className="flex min-h-0 flex-col gap-3">
+        <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
           <InterventionPanel
             runId={runId}
             runStatus={status}
             events={events}
+            className="lg:min-h-[296px]"
           />
           <Card className="min-h-0 flex-1 space-y-3 overflow-y-auto">
             <h2 className="text-sm font-semibold text-text-primary">

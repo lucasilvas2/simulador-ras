@@ -9,6 +9,7 @@ export interface TankSchematicCardProps {
   tank: TankResponse | null;
   events: RunEvent[];
   currentMinute: number;
+  className?: string;
 }
 
 const RECENT_WINDOW_MIN = 5;
@@ -18,6 +19,7 @@ export function TankSchematicCard({
   tank,
   events,
   currentMinute,
+  className,
 }: TankSchematicCardProps) {
   let aerationOffEvent: RunEvent | null = null;
   let latestTempEvent: RunEvent | null = null;
@@ -49,7 +51,7 @@ export function TankSchematicCard({
   const overfeedRecent = isRecentlyApplied(latestOverfeedEvent);
 
   return (
-    <Card className="space-y-3">
+    <Card className={cn('flex flex-col space-y-3', className)}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-text-primary">
           Estado Físico do Tanque
@@ -59,7 +61,7 @@ export function TankSchematicCard({
         </span>
       </div>
 
-      <div className="min-h-[168px] flex flex-col justify-between rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3.5">
+      <div className="min-h-[168px] flex flex-1 flex-col justify-between rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             className={cn(

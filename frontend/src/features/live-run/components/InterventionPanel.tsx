@@ -15,6 +15,7 @@ export interface InterventionPanelProps {
   runId: string;
   runStatus: RunStatus | null;
   events: RunEvent[];
+  className?: string;
 }
 
 type InterventionTab = 'aeration' | 'temp' | 'feed';
@@ -63,6 +64,7 @@ export function InterventionPanel({
   runId,
   runStatus,
   events,
+  className,
 }: InterventionPanelProps) {
   const [activeTab, setActiveTab] = useState<InterventionTab>('aeration');
   const [durationMinutes, setDurationMinutes] = useState('');
@@ -186,7 +188,7 @@ export function InterventionPanel({
   }
 
   return (
-    <Card className="space-y-4">
+    <Card className={cn('space-y-4', className)}>
       <h2 className="text-base font-semibold text-text-primary">
         Falhas &amp; Intervenções
       </h2>

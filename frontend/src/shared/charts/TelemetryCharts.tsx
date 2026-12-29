@@ -95,9 +95,9 @@ export function TelemetryCharts({
   const showAmmonia = visibleCharts.includes('ammonia');
 
   return (
-    <div className="space-y-4">
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
       {showOd && (
-        <Card className="space-y-3">
+        <Card className={compact ? 'flex flex-col space-y-2 lg:h-[296px]' : 'space-y-3'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-text-primary">
               Oxigênio Dissolvido (mg/L)
@@ -106,7 +106,7 @@ export function TelemetryCharts({
               Ideal ≥ 5,0 mg/L · Crítico &lt; 3,0 mg/L
             </span>
           </div>
-          <div className={`${chartHeightClass} w-full`}>
+          <div className={`${chartHeightClass} ${compact ? 'min-h-0 flex-1' : ''} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid

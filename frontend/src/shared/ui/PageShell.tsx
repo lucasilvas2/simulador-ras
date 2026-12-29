@@ -13,7 +13,7 @@ export function AppHeader({ wide }: { wide?: boolean }) {
     <header
       className={cn(
         'mx-auto w-full px-4 sm:px-6',
-        wide ? 'max-w-[1440px] pt-3' : 'max-w-[1118px] pt-6'
+        wide ? 'max-w-[1680px] pt-3' : 'max-w-[1118px] pt-6'
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-default bg-bg-surface px-5 py-2.5">
@@ -65,7 +65,7 @@ export function PageShell({ children, className, wide }: PageShellProps) {
       <main
         className={cn(
           'mx-auto min-h-0 w-full flex-1 px-4 py-6 sm:px-6',
-          wide ? 'max-w-[1440px]' : 'max-w-[1118px]',
+          wide ? 'max-w-[1680px]' : 'max-w-[1118px]',
           className
         )}
       >
