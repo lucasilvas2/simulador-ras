@@ -190,7 +190,23 @@ type minuteContext struct {
 	o2FishKg       float64
 }
 
+type MealStepOutcome struct {
+	Triggered      bool
+	Cancelled      bool
+	MinuteOfDay    int
+	PlannedFeedKg  float64
+	IngestedKg     float64
+	UneatenFeedKg  float64
+	OdMgL          float64
+	HypoxiaSkipped bool
+}
+
 func StepMinute(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64) SimulationState {
+	nextState, _ := StepMinuteWithMealControl(state, input, params, simulatedMinute, extraFeedKg, false)
+	return nextState
+}
+
+func StepMinuteWithMealControl(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64, suppressScheduledMeal bool) (SimulationState, MealStepOutcome) {
 	volM3 := effectiveSystemVolumeM3(input)
 	mc := minuteContext{
 		volM3:        volM3,
@@ -198,11 +214,12 @@ func StepMinute(state SimulationState, input RunInput, params BiologyParams, sim
 		freshRateMin: (input.FreshWaterFlowM3h / 60.0) / volM3,
 	}
 
-	state, mc = stepFeedingAndGrowth(state, input, params, simulatedMinute, extraFeedKg, mc)
+	var outcome MealStepOutcome
+	state, mc, outcome = stepFeedingAndGrowth(state, input, params, simulatedMinute, extraFeedKg, suppressScheduledMeal, mc)
 	state, mc = stepNitrogenCycle(state, input, params, mc)
 	state, mc = stepDissolvedOxygen(state, input, params, mc)
 	state = stepCO2AndPH(state, input, mc)
-	return stepMortalityAndMetrics(state)
+	return stepMortalityAndMetrics(state), outcome
 }
 
 func effectiveSystemVolumeM3(input RunInput) float64 {
@@ -215,21 +232,35 @@ func effectiveSystemVolumeM3(input RunInput) float64 {
 	return 1.0
 }
 
-func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64, mc minuteContext) (SimulationState, minuteContext) {
+func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64, suppressScheduledMeal bool, mc minuteContext) (SimulationState, minuteContext, MealStepOutcome) {
 	dailyFeedKg := CalculateDailyFeedAmountKg(state.BiomassKg, input.DailyFeedRatePercent)
 	mealMinutes := ResolveMealMinutes(input.FeedMealsPerDay, input.MealMinutesOfDay)
 
+	var outcome MealStepOutcome
 	mealFeedKg := 0.0
-	if dailyFeedKg > 0 && isMealMinute(simulatedMinute, mealMinutes) {
-		mealFeedKg = dailyFeedKg / float64(len(mealMinutes))
-	}
-
-	if mealFeedKg > 0 {
-		if state.OdMgL < 3.0 {
-			// Em hipóxia, o peixe para de comer e a ração ofertada vira sobra imediata
-			state.UneatenFeedKg += mealFeedKg
-		} else {
-			state.GutFeedKg += mealFeedKg
+	if isMealMinute(simulatedMinute, mealMinutes) {
+		plannedFeedKg := 0.0
+		if dailyFeedKg > 0 {
+			plannedFeedKg = dailyFeedKg / float64(len(mealMinutes))
+		}
+		outcome = MealStepOutcome{
+			Triggered:     true,
+			Cancelled:     suppressScheduledMeal,
+			MinuteOfDay:   ((simulatedMinute % 1440) + 1440) % 1440,
+			PlannedFeedKg: plannedFeedKg,
+			OdMgL:         state.OdMgL,
+		}
+		if !suppressScheduledMeal && plannedFeedKg > 0 {
+			mealFeedKg = plannedFeedKg
+			if state.OdMgL < 3.0 {
+				// Em hipóxia, o peixe para de comer e a ração ofertada vira sobra imediata
+				state.UneatenFeedKg += mealFeedKg
+				outcome.HypoxiaSkipped = true
+				outcome.UneatenFeedKg = mealFeedKg
+			} else {
+				state.GutFeedKg += mealFeedKg
+				outcome.IngestedKg = mealFeedKg
+			}
 		}
 	}
 	state.UneatenFeedKg += extraFeedKg
@@ -262,7 +293,7 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 	mc.sdaProcessedKg = sdaProcessedKg
 	mc.tanProcessedKg = tanProcessedKg
 	mc.uneatenDecayKg = uneatenDecayKg
-	return state, mc
+	return state, mc, outcome
 }
 
 func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyParams, mc minuteContext) (SimulationState, minuteContext) {
@@ -406,6 +437,23 @@ func ResolveMealMinutes(feedMealsPerDay int, customMinutes []int) []int {
 		resolved[i] = defaultMealWindowStartMin + (i*span)/(meals-1)
 	}
 	return resolved
+}
+
+// NextScheduledMeal retorna o próximo minuto simulado (>= fromMinute) que corresponde a um trato agendado.
+func NextScheduledMeal(fromMinute int, durationMinutes int, mealMinutes []int) (nextMinute int, minuteOfDay int, ok bool) {
+	if len(mealMinutes) == 0 || durationMinutes < 1 {
+		return 0, 0, false
+	}
+	start := fromMinute
+	if start < 1 {
+		start = 1
+	}
+	for m := start; m <= durationMinutes; m++ {
+		if isMealMinute(m, mealMinutes) {
+			return m, ((m % 1440) + 1440) % 1440, true
+		}
+	}
+	return 0, 0, false
 }
 
 func isMealMinute(simulatedMinute int, mealMinutes []int) bool {

@@ -138,6 +138,7 @@ func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 		state:       state,
 		faults:      NewFaultTracker(input.ScheduledFaults),
 		alerts:      NewAlertEvaluator(),
+		mealMinutes: ResolveMealMinutes(input.FeedMealsPerDay, input.MealMinutesOfDay),
 		lastBiomass: state.BiomassKg,
 		minOdMgL:    state.OdMgL,
 		maxNh3MgL:   state.Nh3MgL,
@@ -171,6 +172,8 @@ type runActor struct {
 	paused              bool
 	fastForward         bool
 	minute              int
+	mealMinutes         []int
+	cancelNextMeal      bool
 }
 
 const (
@@ -272,6 +275,11 @@ func (a *runActor) handleCommand(cmd RunCommand, completedMinutes int) bool {
 }
 
 func (a *runActor) handleIntervention(cmd RunCommand, completedMinutes int) {
+	if cmd.Action == "CANCEL_NEXT_MEAL" {
+		a.handleCancelNextMeal(cmd, completedMinutes)
+		return
+	}
+
 	var ev EventAppliedData
 	a.state, ev = a.faults.ApplyIntervention(completedMinutes, a.state, cmd)
 	ev.RunId = a.input.RunID
@@ -283,6 +291,55 @@ func (a *runActor) handleIntervention(cmd RunCommand, completedMinutes int) {
 	}
 	if cmd.ReplyCh != nil {
 		cmd.ReplyCh <- replyErr
+	}
+}
+
+func (a *runActor) handleCancelNextMeal(cmd RunCommand, completedMinutes int) {
+	if cmd.EventType != "MEAL_FEED" {
+		a.rejectCancelNextMeal(cmd, completedMinutes, "invalid eventType for CANCEL_NEXT_MEAL")
+		return
+	}
+	if a.cancelNextMeal {
+		a.rejectCancelNextMeal(cmd, completedMinutes, "NEXT_MEAL_ALREADY_CANCELLED")
+		return
+	}
+
+	nextMin, mod, ok := NextScheduledMeal(a.minute, a.duration, a.mealMinutes)
+	if !ok {
+		a.rejectCancelNextMeal(cmd, completedMinutes, "NO_UPCOMING_MEAL_BEFORE_END")
+		return
+	}
+
+	a.cancelNextMeal = true
+	emitEventApplied(a.ctx, a.input, EventAppliedData{
+		RunId:           a.input.RunID,
+		SimulateMinutes: completedMinutes,
+		Kind:            "INTERVENTION",
+		Action:          "CANCEL_NEXT_MEAL",
+		TargetEventID:   cmd.TargetEventID,
+		Status:          "APPLIED",
+		Details: map[string]any{
+			"nextMealSimulatedMinute": nextMin,
+			"nextMealMinuteOfDay":     mod,
+		},
+	})
+	if cmd.ReplyCh != nil {
+		cmd.ReplyCh <- nil
+	}
+}
+
+func (a *runActor) rejectCancelNextMeal(cmd RunCommand, completedMinutes int, reason string) {
+	emitEventApplied(a.ctx, a.input, EventAppliedData{
+		RunId:           a.input.RunID,
+		SimulateMinutes: completedMinutes,
+		Kind:            "INTERVENTION",
+		Action:          "CANCEL_NEXT_MEAL",
+		TargetEventID:   cmd.TargetEventID,
+		Status:          "REJECTED",
+		Reason:          &reason,
+	})
+	if cmd.ReplyCh != nil {
+		cmd.ReplyCh <- errors.New(reason)
 	}
 }
 
@@ -337,7 +394,46 @@ func (a *runActor) stepMinute(minute int) bool {
 		emitEventApplied(a.ctx, a.input, ev)
 	}
 
-	a.state = StepMinute(a.state, a.input, a.params, minute, extraFeedKg)
+	suppressMeal := a.cancelNextMeal && isMealMinute(minute, a.mealMinutes)
+	if suppressMeal {
+		a.cancelNextMeal = false
+	}
+
+	var mealOutcome MealStepOutcome
+	a.state, mealOutcome = StepMinuteWithMealControl(a.state, a.input, a.params, minute, extraFeedKg, suppressMeal)
+	if mealOutcome.Triggered {
+		if mealOutcome.Cancelled {
+			reason := "CANCELLED_BY_INTERVENTION"
+			emitEventApplied(a.ctx, a.input, EventAppliedData{
+				RunId:           a.input.RunID,
+				SimulateMinutes: minute,
+				Kind:            "MEAL_FEED",
+				Action:          "SCHEDULED_MEAL",
+				Status:          "CANCELLED",
+				Reason:          &reason,
+				Details: map[string]any{
+					"minuteOfDay":   mealOutcome.MinuteOfDay,
+					"plannedFeedKg": mealOutcome.PlannedFeedKg,
+				},
+			})
+		} else {
+			emitEventApplied(a.ctx, a.input, EventAppliedData{
+				RunId:           a.input.RunID,
+				SimulateMinutes: minute,
+				Kind:            "MEAL_FEED",
+				Action:          "SCHEDULED_MEAL",
+				Status:          "APPLIED",
+				Details: map[string]any{
+					"minuteOfDay":    mealOutcome.MinuteOfDay,
+					"plannedFeedKg":  mealOutcome.PlannedFeedKg,
+					"ingestedKg":     mealOutcome.IngestedKg,
+					"uneatenFeedKg":  mealOutcome.UneatenFeedKg,
+					"odMgL":          mealOutcome.OdMgL,
+					"hypoxiaSkipped": mealOutcome.HypoxiaSkipped,
+				},
+			})
+		}
+	}
 	a.lastBiomass = a.state.BiomassKg
 	a.updateSummaryExtremes()
 	a.recordTelemetryPoint(minute)

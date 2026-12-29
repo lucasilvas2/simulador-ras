@@ -417,3 +417,50 @@ func TestStepMinute_MealFrequencyFlattensPeaks(t *testing.T) {
 		t.Fatalf("expected 1x/day maxTAN (%.4f) > 6x/day maxTAN (%.4f)", maxTAN1, maxTAN6)
 	}
 }
+
+func TestNextScheduledMealAndSuppressMeal(t *testing.T) {
+	nextMin, minOfDay, ok := NextScheduledMeal(421, 1440, []int{420, 900})
+	if !ok || nextMin != 900 || minOfDay != 900 {
+		t.Fatalf("expected (900, 900, true), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	nextMin, minOfDay, ok = NextScheduledMeal(901, 1440, []int{420, 900})
+	if ok || nextMin != 0 || minOfDay != 0 {
+		t.Fatalf("expected (0, 0, false), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	nextMin, minOfDay, ok = NextScheduledMeal(901, 2000, []int{420, 900})
+	if !ok || nextMin != 1860 || minOfDay != 420 {
+		t.Fatalf("expected (1860, 420, true), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	input := RunInput{
+		RunID:                "suppress-meal-test",
+		FishCount:            1000,
+		AvgWeightGrams:       500,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		MealMinutesOfDay:     []int{420, 900},
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	nextState, outcome := StepMinuteWithMealControl(state, input, params, 420, 0, true)
+	if !outcome.Triggered || !outcome.Cancelled || outcome.MinuteOfDay != 420 || outcome.PlannedFeedKg <= 0 {
+		t.Fatalf("unexpected outcome when meal suppressed: %+v", outcome)
+	}
+	if nextState.GutFeedKg != 0 {
+		t.Fatalf("expected GutFeedKg == 0 when meal suppressed, got %v", nextState.GutFeedKg)
+	}
+	if nextState.CumulativeFeedKg != 0 {
+		t.Fatalf("expected CumulativeFeedKg == 0 when meal suppressed, got %v", nextState.CumulativeFeedKg)
+	}
+}
