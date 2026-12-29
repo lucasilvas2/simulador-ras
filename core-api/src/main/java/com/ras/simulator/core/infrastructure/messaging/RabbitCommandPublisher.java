@@ -19,6 +19,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -117,7 +119,7 @@ public class RabbitCommandPublisher implements CommandPublisher {
                 action,
                 eventType,
                 targetEventId,
-                params == null ? Map.of() : Map.copyOf(params)
+                params == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(params))
         );
 
         send(RabbitTopologyConfig.ROUTING_KEY_COMMAND_INTERVENE, payload);

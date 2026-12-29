@@ -1,5 +1,7 @@
 package com.ras.simulator.core.domain.model;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -14,6 +16,6 @@ public record ScheduledFault(
         Map<String, Object> params
 ) {
     public ScheduledFault {
-        params = params == null ? Map.of() : Map.copyOf(params);
+        params = params == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(params));
     }
 }

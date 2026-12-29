@@ -190,4 +190,27 @@ class RabbitCommandPublisherIntegrationTest {
         assertThat(json.get("targetEventId").isNull()).isTrue();
         assertThat(json.get("params").get("extraFeedKg").asDouble()).isEqualTo(12.5);
     }
+
+    @Test
+    void publishesInterveneCommandWithNullParamValues() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Map<String, Object> paramsWithNull = java.util.Collections.singletonMap("durationMinutes", null);
+
+        commandPublisher.publishIntervene(
+                runId,
+                "INJECT",
+                "AERATION_OFF",
+                null,
+                paramsWithNull
+        );
+
+        Message message = rabbitTemplate.receive(TEST_INTERVENE_QUEUE, 5000);
+        assertThat(message).isNotNull();
+
+        JsonNode json = objectMapper.readTree(message.getBody());
+        assertThat(json.get("action").asText()).isEqualTo("INJECT");
+        assertThat(json.get("eventType").asText()).isEqualTo("AERATION_OFF");
+        assertThat(json.get("params").has("durationMinutes")).isTrue();
+        assertThat(json.get("params").get("durationMinutes").isNull()).isTrue();
+    }
 }
