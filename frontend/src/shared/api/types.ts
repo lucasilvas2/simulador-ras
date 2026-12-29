@@ -114,6 +114,7 @@ export interface PresetResponse {
 }
 
 export interface CreateRunRequest {
+  name?: string | null;
   presetId?: string | null;
   tankId?: string | null;
   batch?: BatchConfig | null;
@@ -129,6 +130,7 @@ export interface CreateRunResponse {
 
 export interface RunSummaryResponse {
   id: string;
+  name?: string | null;
   presetId: string | null;
   tankId: string;
   status: RunStatus;
