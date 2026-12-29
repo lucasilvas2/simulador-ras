@@ -21,7 +21,8 @@ public record RunSummaryResponse(
         String failureReason,
         Instant createdAt,
         Instant startedAt,
-        Instant finishedAt
+        Instant finishedAt,
+        String name
 ) {
     /**
      * Converte um modelo de domínio {@link SimulationRun} em {@link RunSummaryResponse}.
@@ -38,7 +39,8 @@ public record RunSummaryResponse(
                 run.getFailureReason(),
                 run.getCreatedAt(),
                 run.getStartedAt(),
-                run.getFinishedAt()
+                run.getFinishedAt(),
+                run.getName()
         );
     }
 }

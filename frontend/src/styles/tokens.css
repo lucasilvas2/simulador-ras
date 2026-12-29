@@ -1,0 +1,32 @@
+:root {
+  /* Surfaces */
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+
+  /* Typography colors */
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  /* Borders */
+  --border-default: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Brand */
+  --brand-primary: #0d9488;
+  --brand-primary-hover: #0f766e;
+  --brand-subtle: #f0fdfa;
+
+  /* Semiotic status */
+  --status-stable-bg: #ecfdf5;
+  --status-stable-fg: #047857;
+  --status-warning-bg: #fffbeb;
+  --status-warning-fg: #b45309;
+  --status-critical-bg: #fef2f2;
+  --status-critical-fg: #b91c1c;
+
+  /* Font families */
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}

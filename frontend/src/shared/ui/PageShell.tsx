@@ -1,0 +1,65 @@
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { cn } from './cn';
+
+export interface PageShellProps {
+  children: ReactNode;
+  className?: string;
+}
+
+export function AppHeader() {
+  return (
+    <header className="mx-auto w-full max-w-[1118px] px-4 pt-6 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-default bg-bg-surface px-5 py-2.5">
+        <Link
+          to="/"
+          className="text-base font-bold tracking-tight text-brand-primary transition-opacity hover:opacity-85"
+        >
+          Simulador RAS
+        </Link>
+
+        <div className="flex items-center gap-4">
+          <span className="hidden text-xs text-text-secondary md:inline">
+            Simulador RAS · Cultivo Intensivo de Tilápia
+          </span>
+          <nav aria-label="Navegação principal">
+            <Link
+              to="/metodologia"
+              className="inline-flex h-8 items-center rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-canvas"
+            >
+              Metodologia &amp; Arquitetura
+            </Link>
+          </nav>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+export function PortfolioFooter() {
+  return (
+    <footer className="mx-auto w-full max-w-[1118px] px-4 py-5 sm:px-6">
+      <div className="flex flex-col items-center justify-between gap-2 text-xs text-text-muted sm:flex-row">
+        <p>Criado por Lucas Silva · Projeto de Portfólio</p>
+        <p>Base técnica: Embrapa · FAO · CMFRI</p>
+      </div>
+    </footer>
+  );
+}
+
+export function PageShell({ children, className }: PageShellProps) {
+  return (
+    <div className="flex min-h-screen flex-col bg-bg-canvas text-text-primary">
+      <AppHeader />
+      <main
+        className={cn(
+          'mx-auto w-full max-w-[1118px] flex-1 px-4 py-6 sm:px-6',
+          className
+        )}
+      >
+        {children}
+      </main>
+      <PortfolioFooter />
+    </div>
+  );
+}
