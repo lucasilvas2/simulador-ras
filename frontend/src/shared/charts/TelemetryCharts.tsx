@@ -19,13 +19,21 @@ export interface FaultWindow {
   label: string;
 }
 
+export interface TelemetryEventMarker {
+  minute: number;
+  label: string;
+  kind: string;
+}
+
 export type TelemetryChartKey = 'od' | 'biomass' | 'ammonia';
 
 export interface TelemetryChartsProps {
   points: TelemetryPoint[];
   syncId?: string;
   faultWindows?: FaultWindow[];
+  eventMarkers?: TelemetryEventMarker[];
   visibleCharts?: TelemetryChartKey[];
+  compact?: boolean;
 }
 
 interface ChartPoint extends TelemetryPoint {
@@ -38,20 +46,99 @@ function formatHourTick(minute: number): string {
   return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
 }
 
+function renderEventMarkers(
+  eventMarkers: TelemetryEventMarker[],
+  chartPrefix: string
+) {
+  return eventMarkers.map((marker, idx) => (
+    <ReferenceLine
+      key={`${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`}
+      x={marker.minute}
+      stroke="var(--brand-primary)"
+      strokeDasharray="3 3"
+    />
+  ));
+}
+
 export function TelemetryCharts({
   points,
   syncId = 'ras-live',
   faultWindows = [],
+  eventMarkers = [],
   visibleCharts = ['od', 'biomass', 'ammonia'],
+  compact = false,
 }: TelemetryChartsProps) {
+  const chartHeightClass = compact ? 'h-44' : 'h-56';
   if (points.length === 0) {
     return (
-      <Card>
-        <p className="text-sm text-text-muted">
-          Aguardando os primeiros pontos de telemetria para exibir as curvas
-          temporais.
-        </p>
-      </Card>
+      <div
+        className={compact ? 'space-y-3' : 'space-y-4'}
+        aria-busy="true"
+        aria-label="Carregando gráficos de telemetria"
+      >
+        {(
+          [
+            'Oxigênio Dissolvido (mg/L)',
+            'Biomassa Viva (kg) e Mortalidade',
+            'Amônia (mg/L) e Temperatura (°C)',
+          ] as const
+        ).map((title, idx) => (
+          <Card
+            key={title}
+            className={
+              compact && idx === 0
+                ? 'flex flex-col space-y-2 lg:h-[296px]'
+                : 'space-y-3'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-text-primary">
+                {title}
+              </h3>
+              <span className="font-mono text-xs text-text-muted">
+                {idx === 0
+                  ? 'Conectando ao stream e aguardando primeiros pontos...'
+                  : 'Aguardando telemetria...'}
+              </span>
+            </div>
+            <div
+              className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton relative w-full overflow-hidden rounded-lg border border-border-default/50`}
+            >
+              <svg
+                aria-hidden={true}
+                viewBox="0 0 400 100"
+                preserveAspectRatio="none"
+                className="h-full w-full opacity-35"
+              >
+                <line
+                  x1="0"
+                  y1="35"
+                  x2="400"
+                  y2="35"
+                  stroke="var(--brand-primary)"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+                <line
+                  x1="0"
+                  y1="70"
+                  x2="400"
+                  y2="70"
+                  stroke="var(--border-strong)"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+                <path
+                  d="M0 52 Q 100 44, 200 50 T 400 46"
+                  fill="none"
+                  stroke="var(--brand-primary)"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            </div>
+          </Card>
+        ))}
+      </div>
     );
   }
 
@@ -60,7 +147,7 @@ export function TelemetryCharts({
     mortalityPct: Number(Math.max(0, 100 - point.survivalPct).toFixed(2)),
   }));
 
-  const maxOd = Math.max(8, ...chartData.map((p) => p.odMgL + 1));
+  const maxOd = Math.ceil(Math.max(8, ...chartData.map((p) => p.odMgL + 1)));
   const minOd = Math.min(...chartData.map((p) => p.odMgL));
   const odStroke =
     minOd < 3.0 ? 'var(--status-critical-fg)' : 'var(--brand-primary)';
@@ -70,9 +157,9 @@ export function TelemetryCharts({
   const showAmmonia = visibleCharts.includes('ammonia');
 
   return (
-    <div className="space-y-4">
+    <div className={compact ? 'ras-fade-in space-y-3' : 'ras-fade-in space-y-4'}>
       {showOd && (
-        <Card className="space-y-3">
+        <Card className={compact ? 'flex flex-col space-y-2 lg:h-[296px]' : 'space-y-3'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-text-primary">
               Oxigênio Dissolvido (mg/L)
@@ -81,13 +168,14 @@ export function TelemetryCharts({
               Ideal ≥ 5,0 mg/L · Crítico &lt; 3,0 mg/L
             </span>
           </div>
-          <div className="h-56 w-full">
+          <div className={`${chartHeightClass} ${compact ? 'min-h-0 flex-1' : ''} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'od')}
                 <ReferenceArea
                   y1={0}
                   y2={3}
@@ -180,13 +268,14 @@ export function TelemetryCharts({
               Série temporal simulada
             </span>
           </div>
-          <div className="h-52 w-full">
+          <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'bio')}
                 {faultWindows.map((window, idx) => (
                   <ReferenceArea
                     key={`bio-${window.startMinute}-${window.endMinute}-${idx}`}
@@ -271,13 +360,14 @@ export function TelemetryCharts({
               Série temporal simulada
             </span>
           </div>
-          <div className="h-52 w-full">
+          <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {renderEventMarkers(eventMarkers, 'nh3')}
                 {faultWindows.map((window, idx) => (
                   <ReferenceArea
                     key={`nh3-${window.startMinute}-${window.endMinute}-${idx}`}

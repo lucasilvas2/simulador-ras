@@ -2,7 +2,7 @@
 
 - **Status:** Proposto (melhoria futura de domínio e motor)
 - **Data:** 2026-12-29
-- **Contexto relacionado:** [ADR-001](ADR-001-streaming-ao-vivo-e-intervencao.md), [biological-formulas.md](../domain/biological-formulas.md) e [biology.go](../../simulation-engine/internal/simulation/biology.go)
+- **Contexto relacionado:** [ADR-001](ADR-001-streaming-ao-vivo-e-intervencao.md), [biological-formulas.md](../domain/biological-formulas.md), [biology.go](../../simulation-engine/internal/simulation/biology.go) e [Design Spec do Motor Biológico](../superpowers/specs/2026-12-29-trato-alimentar-discreto-motor-design.md)
 
 ---
 
