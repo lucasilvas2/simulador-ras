@@ -253,3 +253,73 @@ func TestIsMealMinute(t *testing.T) {
 		t.Fatal("expected empty meal schedule to return false")
 	}
 }
+
+func TestAdvanceDigestionPools_MassConservationAndLag(t *testing.T) {
+	params := DefaultBiologyParams()
+	state := SimulationState{
+		TempC:     28.0,
+		GutFeedKg: 1.0,
+	}
+
+	var totalSda, totalTan float64
+	var peakSdaMin, peakTanMin int
+	var maxSda, maxTan float64
+
+	// Janela de 36h (2160 minutos) a 28°C -> convergência >= 99%
+	for m := 1; m <= 2160; m++ {
+		var sdaProc, tanProc float64
+		state, sdaProc, tanProc = advanceDigestionPools(state, params)
+		totalSda += sdaProc
+		totalTan += tanProc
+		if sdaProc > maxSda {
+			maxSda = sdaProc
+			peakSdaMin = m
+		}
+		if tanProc > maxTan {
+			maxTan = tanProc
+			peakTanMin = m
+		}
+	}
+
+	if totalSda < 0.99 || totalSda > 1.0001 {
+		t.Fatalf("expected SDA processed mass in [0.99, 1.0], got %.6f", totalSda)
+	}
+	if totalTan < 0.99 || totalTan > 1.0001 {
+		t.Fatalf("expected TAN processed mass in [0.99, 1.0], got %.6f", totalTan)
+	}
+	if peakSdaMin >= peakTanMin {
+		t.Fatalf("expected O2 peak (%d min) before TAN peak (%d min)", peakSdaMin, peakTanMin)
+	}
+	if peakSdaMin < 120 || peakSdaMin > 240 {
+		t.Fatalf("expected O2 peak between 2h-4h (120-240 min), got %d min", peakSdaMin)
+	}
+	if peakTanMin < 180 || peakTanMin > 360 {
+		t.Fatalf("expected TAN peak between 3h-6h (180-360 min), got %d min", peakTanMin)
+	}
+}
+
+func TestAdvanceDigestionPools_TemperatureModulation(t *testing.T) {
+	params := DefaultBiologyParams()
+	runPeak := func(tempC float64) (int, float64) {
+		state := SimulationState{TempC: tempC, GutFeedKg: 1.0}
+		peakMin, maxRate := 0, 0.0
+		for m := 1; m <= 720; m++ {
+			var sdaProc float64
+			state, sdaProc, _ = advanceDigestionPools(state, params)
+			if sdaProc > maxRate {
+				maxRate = sdaProc
+				peakMin = m
+			}
+		}
+		return peakMin, maxRate
+	}
+
+	coldPeakMin, coldMax := runPeak(24.0)
+	warmPeakMin, warmMax := runPeak(30.0)
+	if warmPeakMin >= coldPeakMin {
+		t.Fatalf("expected warmer temp (30C peak=%d) to peak earlier than 24C (peak=%d)", warmPeakMin, coldPeakMin)
+	}
+	if warmMax <= coldMax {
+		t.Fatalf("expected warmer temp (30C max=%.6f) to have higher peak than 24C (max=%.6f)", warmMax, coldMax)
+	}
+}

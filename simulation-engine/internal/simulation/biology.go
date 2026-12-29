@@ -38,8 +38,13 @@ type BiologyParams struct {
 	ReferenceTANFactorAt45Pct    float64 // 0.039 kg N-TAN / kg ração (FAO Fig. 6.1, 45% PB)
 	ReferenceProteinPct          float64 // 45.0 %
 	BiofilterO2PerKgTAN          float64 // 4.57 kg O2 / kg N-TAN (estequiometria nitrificação)
-	FishO2ConsumptionKgPerKgFeed float64 // ex.: 0.25 kg O2 / kg ração (calibrável na Task 2)
+	FishO2ConsumptionKgPerKgFeed float64 // ex.: 0.25 kg O2 / kg ração
 	BaseFCR                      float64 // ex.: 1.40
+	BasalO2Fraction              float64 // fração basal contínua do orçamento de O2
+	BasalTANFraction             float64 // fração basal contínua do orçamento de TAN
+	GutEmptyingRatePerMin        float64 // k1 a 28°C (min^-1)
+	SdaAssimilationRatePerMin    float64 // k2_O2 a 28°C (min^-1)
+	TanExcretionRatePerMin       float64 // k2_TAN a 28°C (min^-1)
 }
 
 func DefaultBiologyParams() BiologyParams {
@@ -49,6 +54,11 @@ func DefaultBiologyParams() BiologyParams {
 		BiofilterO2PerKgTAN:          4.57,
 		FishO2ConsumptionKgPerKgFeed: 0.25,
 		BaseFCR:                      1.40,
+		BasalO2Fraction:              0.30,
+		BasalTANFraction:             0.15,
+		GutEmptyingRatePerMin:        0.0085,
+		SdaAssimilationRatePerMin:    0.0045,
+		TanExcretionRatePerMin:       0.0025,
 	}
 }
 
@@ -122,6 +132,9 @@ type SimulationState struct {
 	RecirculationActive bool
 	BiofilterEfficiency float64
 	UneatenFeedKg       float64
+	GutFeedKg           float64
+	SdaPoolKg           float64
+	TanPoolKg           float64
 	mortalityRemainder  float64
 }
 
@@ -386,4 +399,26 @@ func isMealMinute(simulatedMinute int, mealMinutes []int) bool {
 		}
 	}
 	return false
+}
+
+func advanceDigestionPools(state SimulationState, params BiologyParams) (SimulationState, float64, float64) {
+	digestionTempFactor := math.Max(0.3, math.Min(1.5, math.Pow(2.0, (state.TempC-28.0)/10.0)))
+	k1Eff := params.GutEmptyingRatePerMin * digestionTempFactor
+	k2O2Eff := params.SdaAssimilationRatePerMin * digestionTempFactor
+	k2TanEff := params.TanExcretionRatePerMin * digestionTempFactor
+
+	emptiedKg := state.GutFeedKg * (1.0 - math.Exp(-k1Eff))
+	state.GutFeedKg -= emptiedKg
+
+	// Visões paralelas da mesma ração digerida (sem dividir ao meio)
+	state.SdaPoolKg += emptiedKg
+	state.TanPoolKg += emptiedKg
+
+	sdaProcessedKg := state.SdaPoolKg * (1.0 - math.Exp(-k2O2Eff))
+	state.SdaPoolKg -= sdaProcessedKg
+
+	tanProcessedKg := state.TanPoolKg * (1.0 - math.Exp(-k2TanEff))
+	state.TanPoolKg -= tanProcessedKg
+
+	return state, sdaProcessedKg, tanProcessedKg
 }
