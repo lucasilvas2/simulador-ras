@@ -50,14 +50,52 @@ function renderEventMarkers(
   eventMarkers: TelemetryEventMarker[],
   chartPrefix: string
 ) {
-  return eventMarkers.map((marker, idx) => (
-    <ReferenceLine
-      key={`${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`}
-      x={marker.minute}
-      stroke="var(--brand-primary)"
-      strokeDasharray="3 3"
-    />
-  ));
+  return eventMarkers.map((marker, idx) => {
+    const key = `${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`;
+
+    if (marker.kind === 'MEAL_FEED') {
+      return (
+        <ReferenceLine
+          key={key}
+          x={marker.minute}
+          stroke="#0284c7"
+          strokeDasharray="4 3"
+          label={{
+            value: marker.label,
+            position: 'insideTopLeft',
+            fill: '#0284c7',
+            fontSize: 10,
+          }}
+        />
+      );
+    }
+
+    if (marker.kind === 'MEAL_FEED_HYPOXIA') {
+      return (
+        <ReferenceLine
+          key={key}
+          x={marker.minute}
+          stroke="var(--status-warning-fg)"
+          strokeDasharray="4 3"
+          label={{
+            value: marker.label,
+            position: 'insideTopLeft',
+            fill: 'var(--status-warning-fg)',
+            fontSize: 10,
+          }}
+        />
+      );
+    }
+
+    return (
+      <ReferenceLine
+        key={key}
+        x={marker.minute}
+        stroke="var(--brand-primary)"
+        strokeDasharray="3 3"
+      />
+    );
+  });
 }
 
 export function TelemetryCharts({

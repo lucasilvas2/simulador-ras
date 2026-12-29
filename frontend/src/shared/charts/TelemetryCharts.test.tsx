@@ -1,7 +1,45 @@
+import type { ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TelemetryPoint } from '../api/types';
 import { TelemetryCharts } from './TelemetryCharts';
+
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="responsive-container">{children}</div>
+  ),
+  LineChart: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="line-chart">{children}</div>
+  ),
+  CartesianGrid: () => null,
+  XAxis: () => null,
+  YAxis: () => null,
+  Tooltip: () => null,
+  Legend: () => null,
+  Line: () => null,
+  ReferenceArea: ({ label }: { label?: unknown }) => (
+    <div data-testid="reference-area" data-label={String(label ?? '')} />
+  ),
+  ReferenceLine: ({
+    x,
+    stroke,
+    strokeDasharray,
+    label,
+  }: {
+    x?: number | string;
+    stroke?: string;
+    strokeDasharray?: string;
+    label?: { value?: string };
+  }) => (
+    <div
+      data-testid="reference-line"
+      data-x={String(x ?? '')}
+      data-stroke={stroke ?? ''}
+      data-dasharray={strokeDasharray ?? ''}
+      data-label={typeof label === 'object' && label !== null ? (label.value ?? '') : ''}
+    />
+  ),
+}));
 
 const pts: TelemetryPoint[] = [
   {
@@ -55,5 +93,42 @@ describe('TelemetryCharts', () => {
     expect(
       screen.getByText(/Conectando ao stream e aguardando primeiros pontos/i)
     ).toBeInTheDocument();
+  });
+
+  it('renders MEAL_FEED and MEAL_FEED_HYPOXIA markers as ReferenceLine without extra ReferenceArea bands', () => {
+    render(
+      <TelemetryCharts
+        points={pts}
+        visibleCharts={['biomass']}
+        faultWindows={[]}
+        eventMarkers={[
+          {
+            minute: 420,
+            label: '🍽️ 07h00',
+            kind: 'MEAL_FEED',
+          },
+          {
+            minute: 660,
+            label: '🍽️ 11h00',
+            kind: 'MEAL_FEED_HYPOXIA',
+          },
+        ]}
+      />
+    );
+
+    expect(screen.queryAllByTestId('reference-area')).toHaveLength(0);
+
+    const lines = screen.getAllByTestId('reference-line');
+    expect(lines).toHaveLength(2);
+
+    expect(lines[0]).toHaveAttribute('data-x', '420');
+    expect(lines[0]).toHaveAttribute('data-stroke', '#0284c7');
+    expect(lines[0]).toHaveAttribute('data-dasharray', '4 3');
+    expect(lines[0]).toHaveAttribute('data-label', '🍽️ 07h00');
+
+    expect(lines[1]).toHaveAttribute('data-x', '660');
+    expect(lines[1]).toHaveAttribute('data-stroke', 'var(--status-warning-fg)');
+    expect(lines[1]).toHaveAttribute('data-dasharray', '4 3');
+    expect(lines[1]).toHaveAttribute('data-label', '🍽️ 11h00');
   });
 });

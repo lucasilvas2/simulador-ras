@@ -82,4 +82,19 @@ describe('TankSchematicCard', () => {
     expect(stage).not.toBeNull();
     expect(stage).toHaveClass('bg-sky-50/90');
   });
+
+  it('renders discrete meal frequency when feedMealsPerDay is provided', () => {
+    render(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[]}
+        currentMinute={102}
+        feedMealsPerDay={4}
+      />
+    );
+
+    expect(screen.getByText('Trato 4×/dia')).toBeInTheDocument();
+    expect(screen.queryByText(/Trato contínuo/i)).not.toBeInTheDocument();
+  });
 });
