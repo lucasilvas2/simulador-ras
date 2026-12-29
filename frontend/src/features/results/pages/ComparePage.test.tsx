@@ -219,4 +219,33 @@ describe('ComparePage', () => {
     expect(screen.getByText(/Por que piorou\?/i)).toBeInTheDocument();
     expect(screen.getByText(/O que ajustar na prática\?/i)).toBeInTheDocument();
   });
+
+  it('exibe rótulos amigáveis nos seletores, links para relatório individual e retorno para /historico', async () => {
+    renderComparePage();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Comparação direta dos resultados/i)).toBeInTheDocument();
+    });
+
+    // Link de retorno aponta para /historico
+    const backLink = screen.getByRole('link', { name: /Histórico/i });
+    expect(backLink).toHaveAttribute('href', '/historico');
+
+    // Opções dos selects usam formatRunSelectLabel (sem UUID e sem chave técnica bruta)
+    const selectA = screen.getByLabelText(/Cenário A/i);
+    const optionTextsA = Array.from(selectA.querySelectorAll('option')).map(
+      (opt) => opt.textContent ?? ''
+    );
+    expect(optionTextsA).toContain('Cenário Base · 28/12 10:00 · 2h');
+    expect(optionTextsA).toContain('Queda de Energia · 28/12 11:00 · 2h');
+    expect(optionTextsA.join(' ')).not.toMatch(/run-base|run-falha|preset-base|preset-blackout/);
+
+    // Cada cartão exibe link "Abrir relatório individual →" para /runs/${run.id}/relatorio
+    const reportLinks = screen.getAllByRole('link', {
+      name: /Abrir relatório individual/i,
+    });
+    expect(reportLinks).toHaveLength(2);
+    expect(reportLinks[0]).toHaveAttribute('href', '/runs/run-base/relatorio');
+    expect(reportLinks[1]).toHaveAttribute('href', '/runs/run-falha/relatorio');
+  });
 });

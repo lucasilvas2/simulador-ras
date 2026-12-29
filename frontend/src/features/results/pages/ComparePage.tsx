@@ -16,15 +16,15 @@ import { runsApi } from '../../../shared/api/runsApi';
 import type {
   RunCompareResponse,
   RunSnapshotResponse,
-  RunSummaryResponse,
-  SummaryMetrics,
   TelemetryPoint,
 } from '../../../shared/api/types';
+import type { RasStatus } from '../../../shared/domain/rasThresholds';
 import {
-  classifyDissolvedOxygen,
-  classifyFeedConversion,
-  type RasStatus,
-} from '../../../shared/domain/rasThresholds';
+  classifyRunStatus,
+  formatRunDisplayName,
+  formatRunDuration,
+  formatRunSelectLabel,
+} from '../../../shared/domain/runLabels';
 import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
@@ -37,52 +37,10 @@ function formatSigned(value: number, decimals: number, suffix = ''): string {
   return `${sign}${value.toFixed(decimals)}${suffix}`;
 }
 
-function formatRunOptionLabel(run: RunSummaryResponse): string {
-  const presetLabel = run.presetId ? ` · ${run.presetId}` : '';
-  const durationLabel =
-    run.totalSimulatedMinutes !== null ? ` · ${run.totalSimulatedMinutes} min` : '';
-  return `${run.id}${presetLabel}${durationLabel}`;
-}
-
-function formatDurationLabel(minutes: number | null): string {
-  if (minutes === null) {
-    return '—';
-  }
-  if (minutes >= 60 && minutes % 60 === 0) {
-    return `${minutes / 60}h`;
-  }
-  return `${minutes} min`;
-}
-
 function formatMinuteTick(minute: number): string {
   const hrs = Math.floor(minute / 60);
   const mins = minute % 60;
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-}
-
-function classifyRunStatus(metrics: SummaryMetrics | null): RasStatus {
-  if (!metrics) {
-    return 'WARNING';
-  }
-  const odStatus = classifyDissolvedOxygen(metrics.minOdMgL);
-  const fcrStatus = classifyFeedConversion(metrics.finalFcr);
-  if (
-    odStatus === 'CRITICAL' ||
-    fcrStatus === 'CRITICAL' ||
-    metrics.criticalAlertsCount > 0 ||
-    metrics.finalSurvivalPct < 95
-  ) {
-    return 'CRITICAL';
-  }
-  if (
-    odStatus === 'WARNING' ||
-    fcrStatus === 'WARNING' ||
-    metrics.totalAlertsCount > 0 ||
-    metrics.finalSurvivalPct < 98
-  ) {
-    return 'WARNING';
-  }
-  return 'STABLE';
 }
 
 interface ComparisonRow {
@@ -458,7 +416,7 @@ export function ComparePage() {
     { value: '', label: 'Selecione uma execução concluída...' },
     ...completedRuns.map((run) => ({
       value: run.id,
-      label: formatRunOptionLabel(run),
+      label: formatRunSelectLabel(run),
     })),
   ];
 
@@ -489,11 +447,11 @@ export function ComparePage() {
       <Card className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <Link
-            to="/"
+            to="/historico"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-canvas"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden={true} />
-            Voltar
+            Histórico
           </Link>
           <div className="space-y-0.5">
             <h1 className="text-lg font-bold text-text-primary">
@@ -530,12 +488,20 @@ export function ComparePage() {
             disabled={runsQuery.isLoading}
           />
           {compareQuery.data && (
-            <p className="text-xs text-text-secondary">
-              Duração: {formatDurationLabel(compareQuery.data.runA.totalSimulatedMinutes)}
-              {snapshotAQuery.data
-                ? ` · Temp: ${snapshotAQuery.data.config.batch.waterTempCelsius} °C`
-                : ''}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-text-secondary">
+                Duração: {formatRunDuration(compareQuery.data.runA.totalSimulatedMinutes)}
+                {snapshotAQuery.data
+                  ? ` · Temp: ${snapshotAQuery.data.config.batch.waterTempCelsius} °C`
+                  : ''}
+              </p>
+              <Link
+                to={`/runs/${encodeURIComponent(runA)}/relatorio`}
+                className="text-xs font-medium text-brand-primary hover:underline"
+              >
+                Abrir relatório individual →
+              </Link>
+            </div>
           )}
         </Card>
 
@@ -555,12 +521,20 @@ export function ComparePage() {
             disabled={runsQuery.isLoading}
           />
           {compareQuery.data && (
-            <p className="text-xs text-text-secondary">
-              Duração: {formatDurationLabel(compareQuery.data.runB.totalSimulatedMinutes)}
-              {snapshotBQuery.data
-                ? ` · Temp: ${snapshotBQuery.data.config.batch.waterTempCelsius} °C`
-                : ''}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-text-secondary">
+                Duração: {formatRunDuration(compareQuery.data.runB.totalSimulatedMinutes)}
+                {snapshotBQuery.data
+                  ? ` · Temp: ${snapshotBQuery.data.config.batch.waterTempCelsius} °C`
+                  : ''}
+              </p>
+              <Link
+                to={`/runs/${encodeURIComponent(runB)}/relatorio`}
+                className="text-xs font-medium text-brand-primary hover:underline"
+              >
+                Abrir relatório individual →
+              </Link>
+            </div>
           )}
         </Card>
       </div>
@@ -648,7 +622,7 @@ export function ComparePage() {
           {/* 2 gráficos de OD empilhados */}
           <div className="space-y-4">
             <OdComparisonChartCard
-              title={`Simulação 1 · Oxigênio Dissolvido (OD) — ${compareQuery.data.runA.presetId ?? compareQuery.data.runA.id}`}
+              title={`Simulação 1 · Oxigênio Dissolvido (OD) — ${formatRunDisplayName(compareQuery.data.runA)}`}
               status={statusA}
               points={snapshotAQuery.data?.telemetryPoints ?? []}
               strokeVar="var(--brand-primary)"
@@ -656,7 +630,7 @@ export function ComparePage() {
               isLoading={snapshotAQuery.isLoading}
             />
             <OdComparisonChartCard
-              title={`Simulação 2 · Oxigênio Dissolvido (OD) — ${compareQuery.data.runB.presetId ?? compareQuery.data.runB.id}`}
+              title={`Simulação 2 · Oxigênio Dissolvido (OD) — ${formatRunDisplayName(compareQuery.data.runB)}`}
               status={statusB}
               points={snapshotBQuery.data?.telemetryPoints ?? []}
               strokeVar={

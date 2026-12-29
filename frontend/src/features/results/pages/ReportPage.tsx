@@ -14,6 +14,11 @@ import {
   classifyFeedConversion,
   type RasStatus,
 } from '../../../shared/domain/rasThresholds';
+import {
+  formatPresetLabel,
+  formatRunDisplayName,
+  formatRunDuration,
+} from '../../../shared/domain/runLabels';
 import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
@@ -51,13 +56,6 @@ function formatSimulatedTime(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
   const mins = minutes % 60;
   return `${String(hrs).padStart(2, '0')}h${String(mins).padStart(2, '0')}`;
-}
-
-function formatDurationLabel(minutes: number): string {
-  if (minutes >= 60 && minutes % 60 === 0) {
-    return `${minutes / 60}h`;
-  }
-  return `${minutes} min`;
 }
 
 function classifySurvival(survivalPct: number): RasStatus {
@@ -280,11 +278,11 @@ export function ReportPage() {
       <Card className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <Link
-            to={`/runs/${encodeURIComponent(runId)}`}
+            to="/historico"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-canvas"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden={true} />
-            Voltar
+            Histórico
           </Link>
 
           <div className="space-y-0.5">
@@ -295,8 +293,12 @@ export function ReportPage() {
               <StatusBadge status={verdict.status} />
             </div>
             <p className="text-xs text-text-secondary">
-              {snapshot.run.presetId ?? snapshot.tank.name} · Duração configurada:{' '}
-              {formatDurationLabel(totalMinutes)} · Densidade:{' '}
+              {formatRunDisplayName(snapshot.run)}
+              {snapshot.run.name?.trim()
+                ? ` · ${formatPresetLabel(snapshot.run.presetId)}`
+                : ''}{' '}
+              · {snapshot.tank.name} · Duração configurada:{' '}
+              {formatRunDuration(totalMinutes)} · Densidade:{' '}
               {densityKgM3.toFixed(0)} kg/m³
             </p>
           </div>
