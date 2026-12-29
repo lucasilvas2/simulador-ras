@@ -22,9 +22,10 @@ import { InputField } from '../../../shared/ui/InputField';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { SelectField } from '../../../shared/ui/SelectField';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
+import type { RasStatus } from '../../../shared/domain/rasThresholds';
 import {
   calculateProjectedDensityKgM3,
-  classifyProjectedDensity,
+  getDensityStatusMeta,
   validateRunInput,
 } from '../validation';
 
@@ -44,10 +45,32 @@ const DURATION_PRESETS = [
 const SPEED_OPTIONS = [1, 2, 5, 10] as const;
 
 const FAULT_OPTIONS = [
-  { value: 'AERATION_OFF', label: 'Desligamento de aeração' },
-  { value: 'THERMAL_SHIFT', label: 'Alteração térmica' },
-  { value: 'OVERFEEDING', label: 'Superalimentação' },
+  {
+    value: 'AERATION_OFF',
+    label: 'Falha de equipamento · Queda de energia / aeração desligada',
+  },
+  {
+    value: 'TEMP_CHANGE',
+    label: 'Evento climático · Variação térmica da água',
+  },
+  {
+    value: 'OVERFEEDING',
+    label: 'Desvio de manejo · Superalimentação (lançamento extra)',
+  },
 ];
+
+function getTemperatureStatusMeta(tempC: number): {
+  status: RasStatus;
+  label: string;
+} {
+  if (tempC < 20 || tempC > 32) {
+    return { status: 'CRITICAL', label: 'Crítico' };
+  }
+  if (tempC >= 24 && tempC <= 30) {
+    return { status: 'STABLE', label: 'Estável' };
+  }
+  return { status: 'WARNING', label: 'Atenção' };
+}
 
 const DEFAULT_BATCH: BatchConfig = {
   fishCount: 1000,
@@ -107,16 +130,11 @@ export function WizardPage() {
       )
     : 0;
 
-  const densityStatus = selectedTank
-    ? classifyProjectedDensity(projectedDensity, selectedTank.maxDensityKgM3)
-    : 'STABLE';
+  const densityMeta = selectedTank
+    ? getDensityStatusMeta(projectedDensity, selectedTank.maxDensityKgM3)
+    : { status: 'STABLE' as const, label: 'Estável' };
 
-  const densityBadgeLabel =
-    densityStatus === 'CRITICAL'
-      ? 'Acima da capacidade'
-      : densityStatus === 'WARNING'
-        ? 'Próxima do limite'
-        : 'Estável';
+  const tempMeta = getTemperatureStatusMeta(batch.waterTempCelsius);
 
   const durationHours = Number.isFinite(durationMinutes)
     ? Number((durationMinutes / 60).toFixed(2))
@@ -217,6 +235,47 @@ export function WizardPage() {
         durationMinutes: 20,
       },
     ]);
+  }
+
+  function handleChangeFaultType(index: number, nextType: string) {
+    setScheduledFaults((prev) =>
+      prev.map((fault, i) => {
+        if (i !== index) return fault;
+        if (nextType === 'TEMP_CHANGE') {
+          return {
+            ...fault,
+            type: nextType,
+            durationMinutes: fault.durationMinutes ?? 20,
+            params: {
+              targetTempCelsius:
+                typeof fault.params?.targetTempCelsius === 'number'
+                  ? fault.params.targetTempCelsius
+                  : 32,
+            },
+          };
+        }
+        if (nextType === 'OVERFEEDING') {
+          return {
+            ...fault,
+            type: nextType,
+            durationMinutes: undefined,
+            params: {
+              extraFeedKg:
+                typeof fault.params?.extraFeedKg === 'number'
+                  ? fault.params.extraFeedKg
+                  : 2.5,
+            },
+          };
+        }
+        return {
+          ...fault,
+          type: nextType,
+          durationMinutes: fault.durationMinutes ?? 20,
+          params: undefined,
+        };
+      })
+    );
+    setErrors({});
   }
 
   function handleUpdateFault(
@@ -388,8 +447,8 @@ export function WizardPage() {
                   </div>
 
                   <StatusBadge
-                    status={densityStatus}
-                    label={densityBadgeLabel}
+                    status={densityMeta.status}
+                    label={densityMeta.label}
                   />
                 </div>
               </div>
@@ -402,29 +461,60 @@ export function WizardPage() {
                 </h2>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <FieldLabelWithHelp
                       label="Faixa térmica"
-                      helpText="Para tilápia-do-nilo, a faixa de conforto térmico situa-se entre 26 °C e 30 °C. Temperaturas elevadas reduzem a solubilidade do oxigênio."
+                      helpText="Para tilápia-do-nilo, a faixa ideal de crescimento situa-se entre 26 °C e 28 °C (conforto 24–30 °C). Temperaturas elevadas reduzem a solubilidade do oxigênio."
                     />
-                    <InputField
-                      label="Temperatura da água"
-                      type="number"
-                      step="0.5"
-                      suffix="°C"
-                      value={
-                        Number.isFinite(batch.waterTempCelsius)
-                          ? batch.waterTempCelsius
-                          : ''
-                      }
-                      onChange={(e) =>
-                        updateBatchField(
-                          'waterTempCelsius',
-                          Number(e.target.value)
-                        )
-                      }
-                      error={errors.waterTempCelsius}
-                    />
+                    <div className="space-y-2.5 rounded-lg border border-border-default bg-bg-subtle p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="water-temp-slider"
+                          className="text-sm font-medium text-text-primary"
+                        >
+                          Temperatura da água
+                        </label>
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-lg font-semibold text-text-primary">
+                            {batch.waterTempCelsius.toFixed(1).replace('.', ',')} °C
+                          </span>
+                          <StatusBadge
+                            status={tempMeta.status}
+                            label={tempMeta.label}
+                          />
+                        </div>
+                      </div>
+
+                      <input
+                        id="water-temp-slider"
+                        type="range"
+                        min={18}
+                        max={34}
+                        step={0.5}
+                        value={batch.waterTempCelsius}
+                        onChange={(e) =>
+                          updateBatchField(
+                            'waterTempCelsius',
+                            Number(e.target.value)
+                          )
+                        }
+                        className="w-full cursor-pointer accent-brand-primary"
+                      />
+
+                      <div className="flex items-center justify-between text-[11px] text-text-secondary">
+                        <span>18 °C</span>
+                        <span className="rounded bg-status-stable-bg px-2 py-0.5 font-medium text-status-stable-fg">
+                          Faixa ideal tilápia: 26–28 °C
+                        </span>
+                        <span>34 °C</span>
+                      </div>
+
+                      {errors.waterTempCelsius && (
+                        <p className="text-xs font-medium text-status-critical-fg">
+                          {errors.waterTempCelsius}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="space-y-1.5">
@@ -495,21 +585,27 @@ export function WizardPage() {
                     />
                   </div>
 
-                  <InputField
-                    label="Tratos diários"
-                    type="number"
-                    min={1}
-                    suffix="x/dia"
-                    value={
-                      Number.isFinite(batch.feedMealsPerDay)
-                        ? batch.feedMealsPerDay
-                        : ''
-                    }
-                    onChange={(e) =>
-                      updateBatchField('feedMealsPerDay', Number(e.target.value))
-                    }
-                    error={errors.feedMealsPerDay}
-                  />
+                  <div className="space-y-1.5">
+                    <FieldLabelWithHelp
+                      label="Frequência alimentar"
+                      helpText="Trato é cada oferta diária de ração aos peixes. Dividir a ração em mais tratos reduz picos de consumo de oxigênio e sobras no tanque."
+                    />
+                    <InputField
+                      label="Tratos diários"
+                      type="number"
+                      min={1}
+                      suffix="x/dia"
+                      value={
+                        Number.isFinite(batch.feedMealsPerDay)
+                          ? batch.feedMealsPerDay
+                          : ''
+                      }
+                      onChange={(e) =>
+                        updateBatchField('feedMealsPerDay', Number(e.target.value))
+                      }
+                      error={errors.feedMealsPerDay}
+                    />
+                  </div>
 
                   <div className="space-y-1.5">
                     <FieldLabelWithHelp
@@ -625,7 +721,7 @@ export function WizardPage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium text-text-primary">
-                      Falhas programadas ({scheduledFaults.length})
+                      Eventos e Falhas Programadas ({scheduledFaults.length})
                     </span>
                     <Button
                       variant="secondary"
@@ -633,14 +729,14 @@ export function WizardPage() {
                       onClick={handleAddFault}
                     >
                       <Plus className="h-4 w-4" aria-hidden={true} />
-                      <span>Adicionar falha</span>
+                      <span>Adicionar evento</span>
                     </Button>
                   </div>
 
                   {scheduledFaults.length === 0 ? (
                     <p className="rounded-lg border border-border-default bg-bg-subtle px-3 py-2 text-xs text-text-secondary">
-                      Nenhuma falha programada. Você ainda poderá injetar eventos
-                      durante a execução ao vivo.
+                      Nenhum evento ou falha programada. Você ainda poderá injetar
+                      eventos durante a execução ao vivo.
                     </p>
                   ) : (
                     <div className="space-y-3">
@@ -651,19 +747,97 @@ export function WizardPage() {
                         >
                           <div className="sm:col-span-5">
                             <SelectField
-                              label="Tipo de falha"
+                              label="Tipo de evento ou falha"
                               value={fault.type}
                               options={FAULT_OPTIONS}
                               onChange={(e) =>
-                                handleUpdateFault(index, {
-                                  type: e.target.value,
-                                })
+                                handleChangeFaultType(index, e.target.value)
                               }
                             />
                           </div>
-                          <div className="sm:col-span-3">
+
+                          {fault.type === 'TEMP_CHANGE' && (
+                            <div className="sm:col-span-2">
+                              <InputField
+                                label="Temperatura alvo (°C)"
+                                type="number"
+                                step="0.5"
+                                suffix="°C"
+                                value={
+                                  typeof fault.params?.targetTempCelsius ===
+                                    'number' &&
+                                  Number.isFinite(
+                                    fault.params.targetTempCelsius
+                                  )
+                                    ? fault.params.targetTempCelsius
+                                    : ''
+                                }
+                                onChange={(e) =>
+                                  handleUpdateFault(index, {
+                                    params: {
+                                      ...fault.params,
+                                      targetTempCelsius:
+                                        e.target.value === ''
+                                          ? undefined
+                                          : Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                error={
+                                  errors[
+                                    `scheduledFaults.${index}.targetTempCelsius`
+                                  ]
+                                }
+                              />
+                            </div>
+                          )}
+
+                          {fault.type === 'OVERFEEDING' && (
+                            <div className="sm:col-span-3">
+                              <InputField
+                                label="Ração extra (kg)"
+                                type="number"
+                                min={0.1}
+                                step="0.5"
+                                suffix="kg"
+                                value={
+                                  typeof fault.params?.extraFeedKg ===
+                                    'number' &&
+                                  Number.isFinite(fault.params.extraFeedKg)
+                                    ? fault.params.extraFeedKg
+                                    : ''
+                                }
+                                onChange={(e) =>
+                                  handleUpdateFault(index, {
+                                    params: {
+                                      ...fault.params,
+                                      extraFeedKg:
+                                        e.target.value === ''
+                                          ? undefined
+                                          : Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                error={
+                                  errors[`scheduledFaults.${index}.extraFeedKg`]
+                                }
+                              />
+                            </div>
+                          )}
+
+                          <div
+                            className={
+                              fault.type === 'TEMP_CHANGE'
+                                ? 'sm:col-span-2'
+                                : 'sm:col-span-3'
+                            }
+                          >
                             <InputField
-                              label="Início (min)"
+                              label={
+                                fault.type === 'OVERFEEDING'
+                                  ? 'Momento do lançamento (min)'
+                                  : 'Início (min)'
+                              }
                               type="number"
                               min={0}
                               suffix="min"
@@ -682,28 +856,40 @@ export function WizardPage() {
                               }
                             />
                           </div>
-                          <div className="sm:col-span-3">
-                            <InputField
-                              label="Duração (min)"
-                              type="number"
-                              min={1}
-                              suffix="min"
-                              value={fault.durationMinutes ?? ''}
-                              onChange={(e) =>
-                                handleUpdateFault(index, {
-                                  durationMinutes: Number(e.target.value),
-                                })
+
+                          {fault.type !== 'OVERFEEDING' && (
+                            <div
+                              className={
+                                fault.type === 'TEMP_CHANGE'
+                                  ? 'sm:col-span-2'
+                                  : 'sm:col-span-3'
                               }
-                              error={
-                                errors[`scheduledFaults.${index}.durationMinutes`]
-                              }
-                            />
-                          </div>
+                            >
+                              <InputField
+                                label="Duração (min)"
+                                type="number"
+                                min={1}
+                                suffix="min"
+                                value={fault.durationMinutes ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateFault(index, {
+                                    durationMinutes: Number(e.target.value),
+                                  })
+                                }
+                                error={
+                                  errors[
+                                    `scheduledFaults.${index}.durationMinutes`
+                                  ]
+                                }
+                              />
+                            </div>
+                          )}
+
                           <div className="flex justify-end sm:col-span-1">
                             <Button
                               variant="ghost"
                               size="sm"
-                              aria-label={`Remover falha ${index + 1}`}
+                              aria-label={`Remover evento ${index + 1}`}
                               onClick={() => handleRemoveFault(index)}
                             >
                               <Trash2 className="h-4 w-4 text-status-critical-fg" />

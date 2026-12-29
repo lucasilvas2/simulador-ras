@@ -35,6 +35,35 @@ export function calculateProjectedDensityKgM3(
   return (fishCount * avgWeightGrams) / 1000 / volumeM3;
 }
 
+export interface DensityStatusMeta {
+  status: RasStatus;
+  label: string;
+}
+
+/**
+ * Returns both status and user-facing label for projected stocking density
+ * relative to the tank's maximum capacity.
+ */
+export function getDensityStatusMeta(
+  densityKgM3: number,
+  maxDensityKgM3: number
+): DensityStatusMeta {
+  if (maxDensityKgM3 <= 0) {
+    return { status: 'WARNING', label: 'Próxima do limite' };
+  }
+  const ratio = densityKgM3 / maxDensityKgM3;
+  if (ratio > 1) {
+    return { status: 'CRITICAL', label: 'Acima da capacidade' };
+  }
+  if (ratio >= 0.9995) {
+    return { status: 'WARNING', label: 'No limite' };
+  }
+  if (ratio >= 0.85) {
+    return { status: 'WARNING', label: 'Próxima do limite' };
+  }
+  return { status: 'STABLE', label: 'Estável' };
+}
+
 /**
  * Classifies projected stocking density relative to the tank's maximum capacity.
  */
@@ -42,16 +71,7 @@ export function classifyProjectedDensity(
   densityKgM3: number,
   maxDensityKgM3: number
 ): RasStatus {
-  if (maxDensityKgM3 <= 0) {
-    return 'WARNING';
-  }
-  if (densityKgM3 > maxDensityKgM3) {
-    return 'CRITICAL';
-  }
-  if (densityKgM3 >= maxDensityKgM3 * 0.8) {
-    return 'WARNING';
-  }
-  return 'STABLE';
+  return getDensityStatusMeta(densityKgM3, maxDensityKgM3).status;
 }
 
 /**
@@ -135,6 +155,41 @@ export function validateRunInput(input: RunValidationInput): ValidationResult {
       ) {
         errors[`scheduledFaults.${index}.durationMinutes`] =
           'A duração da falha deve ser maior que zero.';
+      }
+
+      if (fault.type === 'TEMP_CHANGE') {
+        const rawTargetTemp = fault.params?.targetTempCelsius;
+        const targetTemp =
+          typeof rawTargetTemp === 'number'
+            ? rawTargetTemp
+            : Number(rawTargetTemp);
+        if (
+          rawTargetTemp === undefined ||
+          rawTargetTemp === null ||
+          rawTargetTemp === '' ||
+          !Number.isFinite(targetTemp)
+        ) {
+          errors[`scheduledFaults.${index}.targetTempCelsius`] =
+            'Informe a temperatura alvo em °C.';
+        }
+      }
+
+      if (fault.type === 'OVERFEEDING') {
+        const rawExtraFeed = fault.params?.extraFeedKg;
+        const extraFeed =
+          typeof rawExtraFeed === 'number'
+            ? rawExtraFeed
+            : Number(rawExtraFeed);
+        if (
+          rawExtraFeed === undefined ||
+          rawExtraFeed === null ||
+          rawExtraFeed === '' ||
+          !Number.isFinite(extraFeed) ||
+          extraFeed <= 0
+        ) {
+          errors[`scheduledFaults.${index}.extraFeedKg`] =
+            'Informe a quantidade de ração extra (kg) maior que zero.';
+        }
       }
     });
   }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BatchConfig } from '../../shared/api/types';
 import {
   calculateProjectedDensityKgM3,
+  getDensityStatusMeta,
   validateRunInput,
 } from './validation';
 
@@ -109,5 +110,108 @@ describe('validateRunInput', () => {
     expect(result.errors.dailyFeedRatePercent).toBeDefined();
     expect(result.errors.feedMealsPerDay).toBeDefined();
     expect(result.errors.proteinPercent).toBeDefined();
+  });
+
+  it('requires finite params.targetTempCelsius for TEMP_CHANGE', () => {
+    const missingTemp = validateRunInput({
+      durationSimulatedMinutes: 120,
+      batch: VALID_BATCH,
+      scheduledFaults: [
+        { type: 'TEMP_CHANGE', startMinute: 20, durationMinutes: 30 },
+      ],
+    });
+    expect(missingTemp.valid).toBe(false);
+    expect(
+      missingTemp.errors['scheduledFaults.0.targetTempCelsius']
+    ).toBeDefined();
+
+    const validTemp = validateRunInput({
+      durationSimulatedMinutes: 120,
+      batch: VALID_BATCH,
+      scheduledFaults: [
+        {
+          type: 'TEMP_CHANGE',
+          startMinute: 20,
+          durationMinutes: 30,
+          params: { targetTempCelsius: 32 },
+        },
+      ],
+    });
+    expect(validTemp.valid).toBe(true);
+  });
+
+  it('requires params.extraFeedKg > 0 for OVERFEEDING and allows omitted durationMinutes', () => {
+    const missingFeed = validateRunInput({
+      durationSimulatedMinutes: 120,
+      batch: VALID_BATCH,
+      scheduledFaults: [{ type: 'OVERFEEDING', startMinute: 30 }],
+    });
+    expect(missingFeed.valid).toBe(false);
+    expect(missingFeed.errors['scheduledFaults.0.extraFeedKg']).toBeDefined();
+
+    const zeroFeed = validateRunInput({
+      durationSimulatedMinutes: 120,
+      batch: VALID_BATCH,
+      scheduledFaults: [
+        {
+          type: 'OVERFEEDING',
+          startMinute: 30,
+          params: { extraFeedKg: 0 },
+        },
+      ],
+    });
+    expect(zeroFeed.valid).toBe(false);
+    expect(zeroFeed.errors['scheduledFaults.0.extraFeedKg']).toBeDefined();
+
+    const validOverfeeding = validateRunInput({
+      durationSimulatedMinutes: 120,
+      batch: VALID_BATCH,
+      scheduledFaults: [
+        {
+          type: 'OVERFEEDING',
+          startMinute: 30,
+          params: { extraFeedKg: 2.5 },
+        },
+      ],
+    });
+    expect(validOverfeeding.valid).toBe(true);
+  });
+});
+
+describe('getDensityStatusMeta', () => {
+  it('returns Estável when density is below 85% of max capacity', () => {
+    expect(getDensityStatusMeta(84.9, 100)).toEqual({
+      status: 'STABLE',
+      label: 'Estável',
+    });
+  });
+
+  it('returns Próxima do limite when density is between 85% and < 99.95%', () => {
+    expect(getDensityStatusMeta(85, 100)).toEqual({
+      status: 'WARNING',
+      label: 'Próxima do limite',
+    });
+    expect(getDensityStatusMeta(99.9, 100)).toEqual({
+      status: 'WARNING',
+      label: 'Próxima do limite',
+    });
+  });
+
+  it('returns No limite (WARNING) when density is at 100% (>= 99.95% and <= 100%)', () => {
+    expect(getDensityStatusMeta(99.95, 100)).toEqual({
+      status: 'WARNING',
+      label: 'No limite',
+    });
+    expect(getDensityStatusMeta(100, 100)).toEqual({
+      status: 'WARNING',
+      label: 'No limite',
+    });
+  });
+
+  it('returns Acima da capacidade (CRITICAL) when density exceeds 100%', () => {
+    expect(getDensityStatusMeta(100.1, 100)).toEqual({
+      status: 'CRITICAL',
+      label: 'Acima da capacidade',
+    });
   });
 });

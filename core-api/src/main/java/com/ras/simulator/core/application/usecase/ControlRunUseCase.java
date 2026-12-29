@@ -37,5 +37,10 @@ public class ControlRunUseCase {
         } catch (RuntimeException ex) {
             throw new BrokerUnavailableException("Broker indisponível ao enviar comando de controle", ex);
         }
+
+        if ("SET_SPEED".equals(action) || "PAUSE".equals(action) || "RESUME".equals(action)) {
+            run.applyControl(action, speedMultiplier);
+            runRepository.save(run);
+        }
     }
 }
