@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, GitCompare, Clock, AlertTriangle, Activity } from 'lucide-react';
+import { ArrowLeft, GitCompare, Zap } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { runsApi } from '../../../shared/api/runsApi';
 import type {
@@ -18,6 +18,7 @@ import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
+import { cn } from '../../../shared/ui/cn';
 
 interface TimelineEntry {
   id: string;
@@ -28,21 +29,61 @@ interface TimelineEntry {
   severity?: RasStatus;
 }
 
+const BANNER_CLASSES: Record<RasStatus, string> = {
+  CRITICAL: 'bg-status-critical-bg border-status-critical-fg/40',
+  WARNING: 'bg-status-warning-bg border-status-warning-fg/40',
+  STABLE: 'bg-status-stable-bg border-status-stable-fg/40',
+};
+
+const BANNER_TITLE_CLASSES: Record<RasStatus, string> = {
+  CRITICAL: 'text-status-critical-fg',
+  WARNING: 'text-status-warning-fg',
+  STABLE: 'text-status-stable-fg',
+};
+
+const KPI_BORDER_CLASSES: Record<RasStatus, string> = {
+  CRITICAL: 'border-status-critical-fg/50',
+  WARNING: 'border-status-warning-fg/50',
+  STABLE: 'border-status-stable-fg/40',
+};
+
+function formatSimulatedTime(minutes: number): string {
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return `${String(hrs).padStart(2, '0')}h${String(mins).padStart(2, '0')}`;
+}
+
+function formatDurationLabel(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) {
+    return `${minutes / 60}h`;
+  }
+  return `${minutes} min`;
+}
+
+function classifySurvival(survivalPct: number): RasStatus {
+  if (survivalPct >= 98) {
+    return 'STABLE';
+  }
+  if (survivalPct >= 95) {
+    return 'WARNING';
+  }
+  return 'CRITICAL';
+}
+
 function computeBiologicalVerdict(metrics: SummaryMetrics | null): {
   status: RasStatus;
-  label: string;
   summary: string;
 } {
   if (!metrics) {
     return {
       status: 'WARNING',
-      label: 'Sem métricas consolidadas',
       summary: 'A execução ainda não possui métricas finais consolidadas.',
     };
   }
 
   const odStatus = classifyDissolvedOxygen(metrics.minOdMgL);
   const fcrStatus = classifyFeedConversion(metrics.finalFcr);
+  const mortalityPct = Math.max(0, 100 - metrics.finalSurvivalPct);
 
   if (
     odStatus === 'CRITICAL' ||
@@ -52,9 +93,7 @@ function computeBiologicalVerdict(metrics: SummaryMetrics | null): {
   ) {
     return {
       status: 'CRITICAL',
-      label: 'Risco Biológico Crítico',
-      summary:
-        'O lote sofreu estresse severo ou perda relevante de sobrevivência durante o ciclo simulado.',
+      summary: `O oxigênio mínimo atingiu ${metrics.minOdMgL.toFixed(2)} mg/L (limiar crítico < 3,0 mg/L), gerando mortalidade de ${mortalityPct.toFixed(1)}% do lote e conversão alimentar de ${metrics.finalFcr.toFixed(2)} CA.`,
     };
   }
 
@@ -66,17 +105,13 @@ function computeBiologicalVerdict(metrics: SummaryMetrics | null): {
   ) {
     return {
       status: 'WARNING',
-      label: 'Operação com Alertas',
-      summary:
-        'Foram registrados desvios moderados de qualidade de água ou eficiência alimentar.',
+      summary: `Foram registrados desvios moderados de qualidade de água (OD mínimo de ${metrics.minOdMgL.toFixed(2)} mg/L) com sobrevivência final de ${metrics.finalSurvivalPct.toFixed(1)}% e conversão alimentar de ${metrics.finalFcr.toFixed(2)} CA.`,
     };
   }
 
   return {
     status: 'STABLE',
-    label: 'Operação Estável',
-    summary:
-      'Parâmetros de qualidade de água, sobrevivência e conversão alimentar mantidos na faixa ideal.',
+    summary: `Parâmetros de qualidade de água (OD mínimo ${metrics.minOdMgL.toFixed(2)} mg/L), sobrevivência (${metrics.finalSurvivalPct.toFixed(1)}%) e conversão alimentar (${metrics.finalFcr.toFixed(2)} CA) mantidos na faixa ideal.`,
   };
 }
 
@@ -112,6 +147,52 @@ function buildTimeline(events: RunEvent[], alerts: RunAlert[]): TimelineEntry[] 
   return [...eventEntries, ...alertEntries].sort(
     (a, b) => a.simulatedMinute - b.simulatedMinute
   );
+}
+
+function buildRecommendations(
+  metrics: SummaryMetrics | null,
+  events: RunEvent[]
+): string[] {
+  if (!metrics) {
+    return [
+      'Aguardar a consolidação final dos indicadores para emitir condutas operacionais.',
+    ];
+  }
+
+  const recommendations: string[] = [];
+  const hasAerationIssue =
+    metrics.minOdMgL < 5.0 ||
+    events.some((ev) => ev.kind.toUpperCase().includes('AERATION'));
+
+  if (metrics.minOdMgL < 3.0) {
+    recommendations.push(
+      'Acionar oxigenação auxiliar (O₂ puro ou aeradores de backup) em menos de 20 minutos.'
+    );
+  } else if (hasAerationIssue) {
+    recommendations.push(
+      'Monitorar saturação de OD e manter redundância de aeração ativa.'
+    );
+  }
+
+  if (metrics.minOdMgL < 4.0 || metrics.finalFcr > 1.45) {
+    recommendations.push(
+      'Suspender ou reduzir alimentação durante janelas de queda de aeração ou estresse térmico.'
+    );
+  }
+
+  if (metrics.maxNh3MgL > 0.02 || metrics.maxCo2MgL > 15) {
+    recommendations.push(
+      'Verificar vazão de recirculação, retrolavagem do filtro mecânico e eficiência da desgaseificação.'
+    );
+  }
+
+  if (recommendations.length === 0) {
+    recommendations.push(
+      'Manter a rotina atual de arraçoamento, recirculação e monitoramento preventivo.'
+    );
+  }
+
+  return recommendations;
 }
 
 export function ReportPage() {
@@ -165,6 +246,7 @@ export function ReportPage() {
   const metrics = snapshot.summaryMetrics ?? snapshot.run.summaryMetrics;
   const verdict = computeBiologicalVerdict(metrics);
   const timeline = buildTimeline(snapshot.events, snapshot.alerts);
+  const recommendations = buildRecommendations(metrics, snapshot.events);
 
   const baseRun = completedRunsQuery.data?.find(
     (r) =>
@@ -178,32 +260,46 @@ export function ReportPage() {
 
   const compareOtherHref = `/comparar?runA=${encodeURIComponent(runId)}`;
 
-  const mortalityPct = metrics
-    ? Math.max(0, 100 - metrics.finalSurvivalPct)
-    : null;
+  const totalMinutes =
+    snapshot.run.totalSimulatedMinutes ?? snapshot.config.durationSimulatedMinutes;
+  const initialBiomassKg =
+    (snapshot.config.batch.fishCount * snapshot.config.batch.initialAvgWeightGrams) / 1000;
+  const biomassForDensity = metrics?.finalBiomassKg ?? initialBiomassKg;
+  const densityKgM3 =
+    snapshot.tank.volumeM3 > 0 ? biomassForDensity / snapshot.tank.volumeM3 : 0;
+
+  const odStatus = metrics ? classifyDissolvedOxygen(metrics.minOdMgL) : 'WARNING';
+  const survivalStatus = metrics
+    ? classifySurvival(metrics.finalSurvivalPct)
+    : 'WARNING';
+  const fcrStatus = metrics ? classifyFeedConversion(metrics.finalFcr) : 'WARNING';
 
   return (
-    <PageShell className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
+    <PageShell className="space-y-5">
+      {/* TopBar em Card branco */}
+      <Card className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             to={`/runs/${encodeURIComponent(runId)}`}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-canvas"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden={true} />
-            Voltar para execução
+            Voltar
           </Link>
-          <h1 className="text-2xl font-bold text-text-primary">
-            Relatório Biológico e Operacional
-          </h1>
-          <p className="text-sm text-text-secondary">
-            Tanque: <span className="font-medium text-text-primary">{snapshot.tank.name}</span> ·
-            Execução <span className="font-mono text-xs">{snapshot.run.id}</span> ·
-            Duração:{' '}
-            <span className="font-mono">
-              {snapshot.run.totalSimulatedMinutes ?? snapshot.config.durationSimulatedMinutes} min
-            </span>
-          </p>
+
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-lg font-bold text-text-primary">
+                Relatório da Simulação
+              </h1>
+              <StatusBadge status={verdict.status} />
+            </div>
+            <p className="text-xs text-text-secondary">
+              {snapshot.run.presetId ?? snapshot.tank.name} · Duração configurada:{' '}
+              {formatDurationLabel(totalMinutes)} · Densidade:{' '}
+              {densityKgM3.toFixed(0)} kg/m³
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -215,115 +311,160 @@ export function ReportPage() {
           </Link>
           <Link to={compareOtherHref}>
             <Button variant="primary" size="sm">
-              <GitCompare className="h-4 w-4" aria-hidden={true} />
               Comparar com outra simulação
             </Button>
           </Link>
         </div>
-      </div>
-
-      {/* Veredito Biológico */}
-      <Card className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-brand-primary" aria-hidden={true} />
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-text-muted">
-              Veredito Biológico
-            </h2>
-          </div>
-          <p className="text-sm text-text-secondary">{verdict.summary}</p>
-        </div>
-        <StatusBadge status={verdict.status} label={verdict.label} />
       </Card>
 
-      {/* KPIs Consolidados */}
+      {/* Banner Resumo do comportamento do tanque */}
+      <Card
+        className={cn('space-y-1.5 border', BANNER_CLASSES[verdict.status])}
+        role="region"
+        aria-label="Resumo do comportamento do tanque"
+      >
+        <h2 className={cn('text-sm font-bold', BANNER_TITLE_CLASSES[verdict.status])}>
+          Resumo do comportamento do tanque
+        </h2>
+        <p className="text-sm text-text-primary">{verdict.summary}</p>
+      </Card>
+
+      {/* 4 KPI Cards */}
       {metrics && (
-        <section aria-label="Indicadores consolidados" className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">Biomassa Final</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
-              {metrics.finalBiomassKg.toFixed(1)} kg
-            </p>
-          </Card>
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">Mortalidade Acumulada</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
-              {mortalityPct !== null ? `${mortalityPct.toFixed(1)}%` : '—'}
-            </p>
-          </Card>
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">Conversão Alimentar (CA)</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
-              {metrics.finalFcr.toFixed(2)}
-            </p>
-          </Card>
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">OD Mínimo</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
+        <section
+          aria-label="Indicadores consolidados"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <Card className={cn('space-y-3 border', KPI_BORDER_CLASSES[odStatus])}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-text-secondary">
+                Oxigênio mínimo (OD)
+              </span>
+              <StatusBadge status={odStatus} />
+            </div>
+            <p className="font-mono text-2xl font-bold text-text-primary">
               {metrics.minOdMgL.toFixed(2)} mg/L
             </p>
           </Card>
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">NH₃ Máxima</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
-              {metrics.maxNh3MgL.toFixed(3)} mg/L
+
+          <Card className={cn('space-y-3 border', KPI_BORDER_CLASSES[survivalStatus])}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-text-secondary">
+                Sobrevivência final
+              </span>
+              <StatusBadge status={survivalStatus} />
+            </div>
+            <p className="font-mono text-2xl font-bold text-text-primary">
+              {metrics.finalSurvivalPct.toFixed(1)}%
             </p>
           </Card>
-          <Card className="space-y-1">
-            <span className="text-xs text-text-muted">Alertas (Críticos)</span>
-            <p className="font-mono text-xl font-semibold text-text-primary">
-              {metrics.totalAlertsCount} ({metrics.criticalAlertsCount})
+
+          <Card className={cn('space-y-3 border', KPI_BORDER_CLASSES[survivalStatus])}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-text-secondary">
+                Biomassa final
+              </span>
+              <StatusBadge status={survivalStatus} />
+            </div>
+            <p className="font-mono text-2xl font-bold text-text-primary">
+              {metrics.finalBiomassKg.toFixed(1)} kg
+            </p>
+          </Card>
+
+          <Card className={cn('space-y-3 border', KPI_BORDER_CLASSES[fcrStatus])}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-text-secondary">
+                Conversão Alimentar
+              </span>
+              <StatusBadge status={fcrStatus} />
+            </div>
+            <p className="font-mono text-2xl font-bold text-text-primary">
+              {metrics.finalFcr.toFixed(2)} CA
             </p>
           </Card>
         </section>
       )}
 
-      {/* Curvas Temporais */}
-      <section aria-label="Curvas temporais consolidadas" className="space-y-3">
-        <h2 className="text-base font-semibold text-text-primary">
-          Curvas Temporais do Ciclo
-        </h2>
-        <TelemetryCharts points={snapshot.telemetryPoints} syncId="ras-report" />
-      </section>
+      {/* Corpo em 2 colunas: Gráficos à esquerda + Linha do tempo e Condutas à direita */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_1fr] lg:items-start">
+        <section aria-label="Curvas temporais consolidadas">
+          <TelemetryCharts points={snapshot.telemetryPoints} syncId="ras-report" />
+        </section>
 
-      {/* Linha do Tempo Causa-Efeito */}
-      <section aria-label="Linha do tempo causa-efeito">
-        <Card className="space-y-4">
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-brand-primary" aria-hidden={true} />
-            <h2 className="text-base font-semibold text-text-primary">
-              Linha do Tempo Causa-Efeito
+        <aside className="space-y-4">
+          <Card className="space-y-3">
+            <h2 className="text-sm font-bold text-text-primary">
+              Linha do tempo (Causa &amp; Efeito)
             </h2>
-          </div>
 
-          {timeline.length === 0 ? (
-            <p className="text-sm text-text-muted">
-              Nenhum evento ou alerta foi registrado durante esta simulação.
-            </p>
-          ) : (
-            <ol className="space-y-3 border-l-2 border-border-default pl-4">
-              {timeline.map((entry) => (
-                <li key={entry.id} className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-brand-primary">
-                      {entry.simulatedMinute} min
-                    </span>
-                    {entry.kind === 'ALERT' && entry.severity ? (
-                      <StatusBadge status={entry.severity} label={entry.title} />
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-bg-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
-                        <AlertTriangle className="h-3 w-3" aria-hidden={true} />
-                        {entry.title}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-text-secondary">{entry.description}</p>
-                </li>
+            {timeline.length === 0 ? (
+              <p className="text-xs text-text-muted">
+                Nenhum evento ou alerta foi registrado durante esta simulação.
+              </p>
+            ) : (
+              <ol className="space-y-2.5">
+                {timeline.map((entry) => {
+                  const isAlert = entry.kind === 'ALERT' && entry.severity;
+                  const borderClass = isAlert
+                    ? KPI_BORDER_CLASSES[entry.severity!]
+                    : 'border-border-default';
+
+                  return (
+                    <li
+                      key={entry.id}
+                      className={cn(
+                        'rounded-lg border bg-bg-surface p-3 space-y-1.5',
+                        borderClass
+                      )}
+                    >
+                      {isAlert && entry.severity ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <StatusBadge status={entry.severity} />
+                            <span className="font-mono text-xs text-text-muted">
+                              {formatSimulatedTime(entry.simulatedMinute)} simulado
+                            </span>
+                          </div>
+                          <p className="text-xs text-text-secondary">
+                            {entry.description}
+                          </p>
+                        </>
+                      ) : (
+                        <div className="flex items-start gap-2">
+                          <Zap
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-warning-fg"
+                            aria-hidden={true}
+                          />
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-semibold text-text-primary">
+                              {entry.title}
+                            </p>
+                            <p className="text-xs text-text-secondary">
+                              Início: {formatSimulatedTime(entry.simulatedMinute)} ·{' '}
+                              {entry.description}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </Card>
+
+          <Card variant="subtle" className="space-y-2">
+            <h2 className="text-sm font-bold text-text-primary">
+              Condutas recomendadas
+            </h2>
+            <ul className="list-disc space-y-1.5 pl-4 text-xs text-text-secondary">
+              {recommendations.map((item, idx) => (
+                <li key={idx}>{item}</li>
               ))}
-            </ol>
-          )}
-        </Card>
-      </section>
+            </ul>
+          </Card>
+        </aside>
+      </div>
     </PageShell>
   );
 }

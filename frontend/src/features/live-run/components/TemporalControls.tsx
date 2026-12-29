@@ -49,7 +49,7 @@ export function TemporalControls({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col items-start gap-1.5 lg:items-end">
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
@@ -82,6 +82,7 @@ export function TemporalControls({
                 key={speed}
                 variant={active ? 'primary' : 'ghost'}
                 size="sm"
+                className="px-2.5 py-1 text-xs"
                 disabled={isTerminal || isSubmitting}
                 aria-pressed={active}
                 onClick={() => sendControl('SET_SPEED', speed)}

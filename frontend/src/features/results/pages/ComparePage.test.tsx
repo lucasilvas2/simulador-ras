@@ -13,6 +13,7 @@ import {
 } from 'vitest';
 import type {
   RunCompareResponse,
+  RunSnapshotResponse,
   RunSummaryResponse,
 } from '../../../shared/api/types';
 import { ComparePage } from './ComparePage';
@@ -77,6 +78,59 @@ const COMPARE_RESPONSE: RunCompareResponse = {
   },
 };
 
+function makeSnapshot(run: RunSummaryResponse, odValues: number[]): RunSnapshotResponse {
+  return {
+    run,
+    tank: {
+      id: 'tank-1',
+      name: 'Tanque 1',
+      volumeM3: 10,
+      totalSystemVolumeM3: 12,
+      maxDensityKgM3: 60,
+      aerationCapacity: 100,
+      recirculationFlowM3h: 15,
+      freshWaterFlowM3h: 1,
+    },
+    config: {
+      batch: {
+        fishCount: 1000,
+        initialAvgWeightGrams: 100,
+        waterTempCelsius: 28,
+        ph: 7.2,
+        alkalinityMgLCaCO3: 80,
+        dailyFeedRatePercent: 3,
+        feedMealsPerDay: 3,
+        proteinPercent: 32,
+      },
+      durationSimulatedMinutes: 120,
+      initialSpeedMultiplier: 1,
+      scheduledFaults: [],
+    },
+    telemetryPoints: odValues.map((odMgL, idx) => ({
+      runId: run.id,
+      simulatedMinute: idx * 60,
+      odMgL,
+      odSatPct: 80,
+      tempC: 28,
+      ph: 7.2,
+      tanMgL: 0.4,
+      nh3MgL: 0.01,
+      no2MgL: 0.1,
+      co2MgL: 8.5,
+      alkalinityMgLCaCO3: 80,
+      livingFishCount: 990,
+      avgWeightGrams: 145,
+      biomassKg: 145,
+      survivalPct: 99,
+      fcr: 1.25,
+      cumulativeFeedKg: 10,
+    })),
+    events: [],
+    alerts: [],
+    summaryMetrics: run.summaryMetrics,
+  };
+}
+
 const server = setupServer(
   http.get('/api/runs', ({ request }) => {
     const url = new URL(request.url);
@@ -92,6 +146,15 @@ const server = setupServer(
     const runB = url.searchParams.get('runB');
     if (runA === 'run-base' && runB === 'run-falha') {
       return HttpResponse.json(COMPARE_RESPONSE);
+    }
+    return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+  }),
+  http.get('/api/runs/:id', ({ params }) => {
+    if (params.id === 'run-base') {
+      return HttpResponse.json(makeSnapshot(RUN_A, [6.2, 5.9, 5.8]));
+    }
+    if (params.id === 'run-falha') {
+      return HttpResponse.json(makeSnapshot(RUN_B, [6.2, 2.1, 4.5]));
     }
     return HttpResponse.json({ message: 'Not found' }, { status: 404 });
   })
@@ -146,6 +209,14 @@ describe('ComparePage', () => {
     expect(screen.getByText(/Conversão Alimentar \(CA\)/i)).toBeInTheDocument();
     expect(screen.getByText('1.25')).toBeInTheDocument();
     expect(screen.getByText('1.48')).toBeInTheDocument();
-    expect(screen.getByText('+0.23')).toBeInTheDocument();
+    expect(screen.getByText(/↑ \+0\.23 · Pior/i)).toBeInTheDocument();
+
+    // Estrutura Figma 3B: TopBar, comparação direta, gráficos empilhados de OD e rodapé
+    expect(screen.getByRole('link', { name: /Nova simulação/i })).toBeInTheDocument();
+    expect(screen.getByText(/Comparação direta dos resultados/i)).toBeInTheDocument();
+    expect(screen.getByText(/Simulação 1 · Oxigênio Dissolvido \(OD\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Simulação 2 · Oxigênio Dissolvido \(OD\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Por que piorou\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/O que ajustar na prática\?/i)).toBeInTheDocument();
   });
 });

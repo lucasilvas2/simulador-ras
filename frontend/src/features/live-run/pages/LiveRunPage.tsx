@@ -1,39 +1,118 @@
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Clock, Gauge, WifiOff } from 'lucide-react';
+import { ArrowRight, WifiOff } from 'lucide-react';
 import {
   classifyDissolvedOxygen,
   classifyFeedConversion,
   type RasStatus,
 } from '../../../shared/domain/rasThresholds';
-import type { RunStatus } from '../../../shared/api/types';
-import { TelemetryCharts } from '../../../shared/charts/TelemetryCharts';
+import type { RunEvent, RunStatus } from '../../../shared/api/types';
+import {
+  TelemetryCharts,
+  type FaultWindow,
+} from '../../../shared/charts/TelemetryCharts';
 import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
+import { cn } from '../../../shared/ui/cn';
 import { InterventionPanel } from '../components/InterventionPanel';
 import { TemporalControls } from '../components/TemporalControls';
 import { useRunStream } from '../hooks/useRunStream';
 
 const RUN_STATUS_META: Record<
   RunStatus,
-  { rasStatus: RasStatus; label: string }
+  { rasStatus: RasStatus; label: string; verb: string }
 > = {
-  PENDING: { rasStatus: 'WARNING', label: 'PENDING · Aguardando' },
-  RUNNING: { rasStatus: 'STABLE', label: 'RUNNING · Em execução' },
-  PAUSED: { rasStatus: 'WARNING', label: 'PAUSED · Pausada' },
-  COMPLETED: { rasStatus: 'STABLE', label: 'COMPLETED · Concluída' },
-  STOPPED: { rasStatus: 'WARNING', label: 'STOPPED · Interrompida' },
-  FAILED: { rasStatus: 'CRITICAL', label: 'FAILED · Falhou' },
+  PENDING: { rasStatus: 'WARNING', label: 'Aguardando', verb: 'Aguardando' },
+  RUNNING: { rasStatus: 'STABLE', label: 'Em execução', verb: 'Simulando' },
+  PAUSED: { rasStatus: 'WARNING', label: 'Pausada', verb: 'Pausado' },
+  COMPLETED: { rasStatus: 'STABLE', label: 'Concluída', verb: 'Concluído' },
+  STOPPED: { rasStatus: 'WARNING', label: 'Interrompida', verb: 'Interrompido' },
+  FAILED: { rasStatus: 'CRITICAL', label: 'Falhou', verb: 'Falhou' },
 };
 
-function formatSimulatedDuration(minutes: number): string {
+function formatClockDuration(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const mins = minutes % 60;
-  if (hours === 0) {
-    return `${mins} min`;
+  return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
+}
+
+function classifySurvival(survivalPct: number): RasStatus {
+  if (survivalPct >= 98) {
+    return 'STABLE';
   }
-  return `${hours}h ${mins.toString().padStart(2, '0')}m`;
+  if (survivalPct >= 90) {
+    return 'WARNING';
+  }
+  return 'CRITICAL';
+}
+
+function classifyAmmonia(nh3MgL: number): RasStatus {
+  if (nh3MgL >= 0.05) {
+    return 'CRITICAL';
+  }
+  if (nh3MgL >= 0.02) {
+    return 'WARNING';
+  }
+  return 'STABLE';
+}
+
+function semioticCardBorder(status: RasStatus | null): string {
+  if (status === 'CRITICAL') {
+    return 'border-status-critical-fg/60';
+  }
+  if (status === 'WARNING') {
+    return 'border-status-warning-fg/50';
+  }
+  return '';
+}
+
+function deriveFaultWindows(
+  events: RunEvent[],
+  currentMinute: number
+): FaultWindow[] {
+  const windows: FaultWindow[] = [];
+  let openAerationStart: number | null = null;
+  let openAerationDuration: number | null = null;
+
+  for (const ev of events) {
+    if (ev.kind === 'AERATION_OFF' && ev.status === 'APPLIED') {
+      openAerationStart = ev.simulatedMinute;
+      openAerationDuration =
+        typeof ev.details.durationMinutes === 'number'
+          ? ev.details.durationMinutes
+          : null;
+    } else if (
+      (ev.action === 'RESTORE_AERATION' || ev.kind === 'RESTORE_AERATION') &&
+      ev.status === 'APPLIED' &&
+      openAerationStart !== null
+    ) {
+      windows.push({
+        startMinute: openAerationStart,
+        endMinute: Math.max(openAerationStart + 1, ev.simulatedMinute),
+        label: '⚡ Queda de Energia',
+      });
+      openAerationStart = null;
+      openAerationDuration = null;
+    }
+  }
+
+  if (openAerationStart !== null) {
+    const endMinute =
+      openAerationDuration !== null
+        ? Math.min(
+            Math.max(currentMinute, openAerationStart + 1),
+            openAerationStart + openAerationDuration
+          )
+        : Math.max(currentMinute, openAerationStart + 1);
+    windows.push({
+      startMinute: openAerationStart,
+      endMinute,
+      label: '⚡ Queda de Energia',
+    });
+  }
+
+  return windows;
 }
 
 export function LiveRunPage() {
@@ -55,6 +134,33 @@ export function LiveRunPage() {
   const statusMeta = status ? RUN_STATUS_META[status] : null;
 
   const isFinished = status === 'COMPLETED' || status === 'STOPPED';
+
+  const odStatus = latestPoint ? classifyDissolvedOxygen(latestPoint.odMgL) : null;
+  const survivalStatus = latestPoint
+    ? classifySurvival(latestPoint.survivalPct)
+    : null;
+  const ammoniaStatus = latestPoint
+    ? classifyAmmonia(latestPoint.nh3MgL)
+    : null;
+  const caStatus = latestPoint
+    ? classifyFeedConversion(latestPoint.fcr)
+    : null;
+
+  const topBarStatus: RasStatus | null =
+    odStatus === 'CRITICAL'
+      ? 'CRITICAL'
+      : statusMeta
+        ? statusMeta.rasStatus
+        : null;
+  const topBarLabel =
+    odStatus === 'CRITICAL'
+      ? 'Crítico'
+      : statusMeta
+        ? statusMeta.label
+        : undefined;
+
+  const faultWindows = deriveFaultWindows(events, currentMinute);
+  const recentAlerts = [...alerts].reverse().slice(0, 5);
 
   return (
     <PageShell className="space-y-6">
@@ -98,49 +204,27 @@ export function LiveRunPage() {
         </Card>
       )}
 
-      <Card className="space-y-4">
+      <Card>
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-lg font-semibold text-text-primary">
-                Acompanhamento Ao Vivo
+                {snapshot?.tank
+                  ? `${snapshot.tank.name} (${snapshot.tank.volumeM3} m³)`
+                  : 'Painel Ao Vivo'}
               </h1>
-              {statusMeta && (
-                <StatusBadge
-                  status={statusMeta.rasStatus}
-                  label={statusMeta.label}
-                />
+              {topBarStatus && (
+                <StatusBadge status={topBarStatus} label={topBarLabel} />
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-text-secondary">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-brand-primary" aria-hidden={true} />
-                <span>
-                  Tempo simulado:{' '}
-                  <strong className="font-mono text-text-primary">
-                    {formatSimulatedDuration(currentMinute)}
-                  </strong>
-                  {plannedMinutes > 0 &&
-                    ` / ${formatSimulatedDuration(plannedMinutes)}`}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Gauge className="h-3.5 w-3.5 text-brand-primary" aria-hidden={true} />
-                <span>
-                  Relação temporal:{' '}
-                  <strong className="font-mono text-text-primary">
-                    {speedMultiplier}x
-                  </strong>{' '}
-                  (1s real ≈ {speedMultiplier} min simulado
-                  {speedMultiplier > 1 ? 's' : ''})
-                </span>
-              </span>
-              {snapshot?.tank && (
-                <span>
-                  Tanque: <strong className="text-text-primary">{snapshot.tank.name}</strong> ({snapshot.tank.volumeM3} m³)
-                </span>
-              )}
-            </div>
+            <p className="font-mono text-xs text-text-secondary">
+              {statusMeta?.verb ?? 'Simulando'} ·{' '}
+              {formatClockDuration(currentMinute)}
+              {plannedMinutes > 0
+                ? ` / ${formatClockDuration(plannedMinutes)} simuladas`
+                : ' simuladas'}{' '}
+              · {speedMultiplier}x (1 s = {speedMultiplier} min)
+            </p>
           </div>
 
           <TemporalControls
@@ -151,136 +235,118 @@ export function LiveRunPage() {
         </div>
       </Card>
 
-      <section aria-label="Indicadores instantâneos" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="space-y-2">
+      <section
+        aria-label="Indicadores instantâneos"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        <Card className={cn('space-y-2', semioticCardBorder(odStatus))}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-text-muted">
-              Oxigênio Dissolvido
+              Oxigênio Dissolvido (OD)
             </span>
-            {latestPoint && (
-              <StatusBadge
-                status={classifyDissolvedOxygen(latestPoint.odMgL)}
-              />
-            )}
+            {odStatus && <StatusBadge status={odStatus} />}
           </div>
-          <p className="font-mono text-2xl font-semibold text-text-primary">
-            {latestPoint ? `${latestPoint.odMgL.toFixed(2)} mg/L` : '—'}
-          </p>
-          <p className="text-xs text-text-secondary">
+          <p className="font-mono text-2xl font-bold text-text-primary">
             {latestPoint
-              ? `Saturação: ${latestPoint.odSatPct.toFixed(0)}%`
-              : 'Aguardando telemetria'}
+              ? `${latestPoint.odMgL.toFixed(2).replace('.', ',')} mg/L`
+              : '—'}
           </p>
         </Card>
 
-        <Card className="space-y-2">
-          <span className="text-xs font-medium text-text-muted">
-            Temperatura &amp; pH
-          </span>
-          <p className="font-mono text-2xl font-semibold text-text-primary">
-            {latestPoint ? `${latestPoint.tempC.toFixed(1)} °C` : '—'}
-          </p>
-          <p className="text-xs text-text-secondary">
+        <Card className={cn('space-y-2', semioticCardBorder(survivalStatus))}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-text-muted">
+              Sobrevivência · Biomassa
+            </span>
+            {survivalStatus && <StatusBadge status={survivalStatus} />}
+          </div>
+          <p className="font-mono text-2xl font-bold text-text-primary">
             {latestPoint
-              ? `pH ${latestPoint.ph.toFixed(2)} · NH₃ ${latestPoint.nh3MgL.toFixed(3)} mg/L`
-              : 'Aguardando telemetria'}
+              ? `${latestPoint.survivalPct.toFixed(1).replace('.', ',')}% · ${latestPoint.biomassKg.toFixed(0)} kg`
+              : '—'}
           </p>
         </Card>
 
-        <Card className="space-y-2">
-          <span className="text-xs font-medium text-text-muted">
-            Biomassa &amp; Sobrevivência
-          </span>
-          <p className="font-mono text-2xl font-semibold text-text-primary">
-            {latestPoint ? `${latestPoint.biomassKg.toFixed(1)} kg` : '—'}
-          </p>
-          <p className="text-xs text-text-secondary">
+        <Card className={cn('space-y-2', semioticCardBorder(ammoniaStatus))}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-text-muted">
+              Amônia Total
+            </span>
+            {ammoniaStatus && <StatusBadge status={ammoniaStatus} />}
+          </div>
+          <p className="font-mono text-2xl font-bold text-text-primary">
             {latestPoint
-              ? `Sobrevivência: ${latestPoint.survivalPct.toFixed(1)}% (${latestPoint.livingFishCount} peixes)`
-              : 'Aguardando telemetria'}
+              ? `${latestPoint.tanMgL.toFixed(2).replace('.', ',')} mg/L`
+              : '—'}
           </p>
         </Card>
 
-        <Card className="space-y-2">
+        <Card className={cn('space-y-2', semioticCardBorder(caStatus))}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-text-muted">
               Conversão Alimentar (CA)
             </span>
-            {latestPoint && (
-              <StatusBadge status={classifyFeedConversion(latestPoint.fcr)} />
-            )}
+            {caStatus && <StatusBadge status={caStatus} />}
           </div>
-          <p className="font-mono text-2xl font-semibold text-text-primary">
-            {latestPoint ? latestPoint.fcr.toFixed(2) : '—'}
-          </p>
-          <p className="text-xs text-text-secondary">
-            {latestPoint
-              ? `Ração acumulada: ${latestPoint.cumulativeFeedKg.toFixed(2)} kg`
-              : 'Aguardando telemetria'}
+          <p className="font-mono text-2xl font-bold text-text-primary">
+            {latestPoint ? latestPoint.fcr.toFixed(2).replace('.', ',') : '—'}
           </p>
         </Card>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <TelemetryCharts points={points} syncId="ras-live" />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_1fr]">
+        <div className="min-w-0">
+          <TelemetryCharts
+            points={points}
+            syncId="ras-live"
+            faultWindows={faultWindows}
+          />
+        </div>
+
+        <aside className="space-y-6">
+          <InterventionPanel
+            runId={runId}
+            runStatus={status}
+            events={events}
+          />
 
           <Card className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-text-primary">
-                Alertas Operacionais
-              </h2>
-              <span className="text-xs text-text-muted">
-                {alerts.length} registro{alerts.length === 1 ? '' : 's'}
-              </span>
-            </div>
+            <h2 className="text-base font-semibold text-text-primary">
+              Alertas recentes
+            </h2>
 
-            {alerts.length === 0 ? (
+            {recentAlerts.length === 0 ? (
               <p className="text-sm text-text-muted">
                 Nenhum alerta emitido até o momento.
               </p>
             ) : (
-              <ul className="space-y-2">
-                {alerts.map((alert) => {
+              <ul className="space-y-2.5">
+                {recentAlerts.map((alert) => {
                   const badgeStatus: RasStatus =
                     alert.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING';
                   return (
                     <li
                       key={alert.eventId || alert.id}
-                      className="flex flex-col justify-between gap-2 rounded-lg border border-border-default bg-bg-subtle p-3 sm:flex-row sm:items-center"
+                      className={cn(
+                        'space-y-2 rounded-lg border bg-bg-surface p-3',
+                        semioticCardBorder(badgeStatus)
+                      )}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <StatusBadge
-                            status={badgeStatus}
-                            label={alert.severity}
-                          />
-                          <span className="font-mono text-xs text-text-muted">
-                            min {alert.simulatedMinute}
-                          </span>
-                        </div>
-                        <p className="text-sm text-text-primary">
-                          {alert.message}
-                        </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge status={badgeStatus} />
+                        <span className="font-mono text-xs text-text-muted">
+                          {formatClockDuration(alert.simulatedMinute)} simulado
+                        </span>
                       </div>
-                      <span className="font-mono text-xs text-text-secondary">
-                        {alert.metric}: {alert.value.toFixed(2)} (limite{' '}
-                        {alert.threshold.toFixed(2)})
-                      </span>
+                      <p className="text-xs text-text-primary">
+                        {alert.message}
+                      </p>
                     </li>
                   );
                 })}
               </ul>
             )}
           </Card>
-        </div>
-
-        <aside className="lg:col-span-1">
-          <InterventionPanel
-            runId={runId}
-            runStatus={status}
-            events={events}
-          />
         </aside>
       </div>
     </PageShell>

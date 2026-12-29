@@ -4,6 +4,7 @@ import {
   Line,
   LineChart,
   ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -12,22 +13,36 @@ import {
 import type { TelemetryPoint } from '../api/types';
 import { Card } from '../ui/Card';
 
+export interface FaultWindow {
+  startMinute: number;
+  endMinute: number;
+  label: string;
+}
+
+export type TelemetryChartKey = 'od' | 'biomass' | 'ammonia';
+
 export interface TelemetryChartsProps {
   points: TelemetryPoint[];
   syncId?: string;
+  faultWindows?: FaultWindow[];
+  visibleCharts?: TelemetryChartKey[];
 }
 
 interface ChartPoint extends TelemetryPoint {
   mortalityPct: number;
 }
 
-function formatMinuteTick(minute: number): string {
-  return `${minute}m`;
+function formatHourTick(minute: number): string {
+  const hours = Math.floor(minute / 60);
+  const mins = minute % 60;
+  return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
 }
 
 export function TelemetryCharts({
   points,
   syncId = 'ras-live',
+  faultWindows = [],
+  visibleCharts = ['od', 'biomass', 'ammonia'],
 }: TelemetryChartsProps) {
   if (points.length === 0) {
     return (
@@ -46,84 +61,26 @@ export function TelemetryCharts({
   }));
 
   const maxOd = Math.max(8, ...chartData.map((p) => p.odMgL + 1));
+  const minOd = Math.min(...chartData.map((p) => p.odMgL));
+  const odStroke =
+    minOd < 3.0 ? 'var(--status-critical-fg)' : 'var(--brand-primary)';
+
+  const showOd = visibleCharts.includes('od');
+  const showBiomass = visibleCharts.includes('biomass');
+  const showAmmonia = visibleCharts.includes('ammonia');
 
   return (
     <div className="space-y-4">
-      <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-text-primary">
-            Oxigênio Dissolvido (OD · mg/L)
-          </h3>
-          <span className="text-xs text-text-muted">
-            Faixas: Ideal ≥ 5,0 · Alerta 3,0–4,9 · Crítico &lt; 3,0 mg/L
-          </span>
-        </div>
-        <div className="h-56 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={chartData} syncId={syncId}>
-              <CartesianGrid
-                stroke="var(--border-default)"
-                strokeDasharray="3 3"
-              />
-              <ReferenceArea
-                y1={5}
-                y2={maxOd}
-                fill="var(--status-stable-bg)"
-                fillOpacity={0.75}
-              />
-              <ReferenceArea
-                y1={3}
-                y2={5}
-                fill="var(--status-warning-bg)"
-                fillOpacity={0.75}
-              />
-              <ReferenceArea
-                y1={0}
-                y2={3}
-                fill="var(--status-critical-bg)"
-                fillOpacity={0.85}
-              />
-              <XAxis
-                dataKey="simulatedMinute"
-                tickFormatter={formatMinuteTick}
-                stroke="var(--text-muted)"
-                fontSize={12}
-              />
-              <YAxis
-                domain={[0, maxOd]}
-                stroke="var(--text-muted)"
-                fontSize={12}
-                unit=" mg/L"
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                }}
-                labelFormatter={(label) => `Minuto simulado: ${label} min`}
-              />
-              <Legend wrapperStyle={{ fontSize: '12px' }} />
-              <Line
-                type="monotone"
-                dataKey="odMgL"
-                name="OD (mg/L)"
-                stroke="var(--brand-primary)"
-                strokeWidth={2}
-                dot={false}
-                isAnimationActive={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </Card>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {showOd && (
         <Card className="space-y-3">
-          <h3 className="text-sm font-semibold text-text-primary">
-            Temperatura (°C) e Amônia Tóxica (NH₃ · mg/L)
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-text-primary">
+              Oxigênio Dissolvido (mg/L)
+            </h3>
+            <span className="font-mono text-xs text-text-muted">
+              Ideal ≥ 5,0 mg/L · Crítico &lt; 3,0 mg/L
+            </span>
+          </div>
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
@@ -131,21 +88,58 @@ export function TelemetryCharts({
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                <ReferenceArea
+                  y1={0}
+                  y2={3}
+                  fill="var(--status-critical-bg)"
+                  fillOpacity={0.75}
+                />
+                {faultWindows.map((window, idx) => (
+                  <ReferenceArea
+                    key={`${window.startMinute}-${window.endMinute}-${idx}`}
+                    x1={window.startMinute}
+                    x2={window.endMinute}
+                    fill="var(--status-warning-bg)"
+                    fillOpacity={0.75}
+                    label={{
+                      value: window.label,
+                      position: 'insideTop',
+                      fill: 'var(--status-warning-fg)',
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  />
+                ))}
+                <ReferenceLine
+                  y={5}
+                  stroke="var(--status-stable-fg)"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: 'Limiar Ideal (5,0 mg/L)',
+                    position: 'insideTopLeft',
+                    fill: 'var(--status-stable-fg)',
+                    fontSize: 11,
+                  }}
+                />
+                <ReferenceLine
+                  y={3}
+                  stroke="var(--status-critical-fg)"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: 'Limiar Crítico (3,0 mg/L)',
+                    position: 'insideBottomLeft',
+                    fill: 'var(--status-critical-fg)',
+                    fontSize: 11,
+                  }}
+                />
                 <XAxis
                   dataKey="simulatedMinute"
-                  tickFormatter={formatMinuteTick}
+                  tickFormatter={formatHourTick}
                   stroke="var(--text-muted)"
                   fontSize={12}
                 />
                 <YAxis
-                  yAxisId="temp"
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                  unit="°C"
-                />
-                <YAxis
-                  yAxisId="nh3"
-                  orientation="right"
+                  domain={[0, maxOd]}
                   stroke="var(--text-muted)"
                   fontSize={12}
                 />
@@ -156,25 +150,16 @@ export function TelemetryCharts({
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
-                  labelFormatter={(label) => `Minuto simulado: ${label} min`}
+                  labelFormatter={(label) =>
+                    `Tempo simulado: ${formatHourTick(Number(label))}`
+                  }
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Line
-                  yAxisId="temp"
                   type="monotone"
-                  dataKey="tempC"
-                  name="Temperatura (°C)"
-                  stroke="var(--status-warning-fg)"
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  yAxisId="nh3"
-                  type="monotone"
-                  dataKey="nh3MgL"
-                  name="NH₃ (mg/L)"
-                  stroke="var(--status-critical-fg)"
+                  dataKey="odMgL"
+                  name="OD (mg/L)"
+                  stroke={odStroke}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -183,21 +168,44 @@ export function TelemetryCharts({
             </ResponsiveContainer>
           </div>
         </Card>
+      )}
 
+      {showBiomass && (
         <Card className="space-y-3">
-          <h3 className="text-sm font-semibold text-text-primary">
-            Biomassa (kg) e Mortalidade Acumulada (%)
-          </h3>
-          <div className="h-56 w-full">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-text-primary">
+              Biomassa Viva (kg) e Mortalidade
+            </h3>
+            <span className="font-mono text-xs text-text-muted">
+              Série temporal simulada
+            </span>
+          </div>
+          <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
+                {faultWindows.map((window, idx) => (
+                  <ReferenceArea
+                    key={`bio-${window.startMinute}-${window.endMinute}-${idx}`}
+                    x1={window.startMinute}
+                    x2={window.endMinute}
+                    fill="var(--status-warning-bg)"
+                    fillOpacity={0.75}
+                    label={{
+                      value: window.label,
+                      position: 'insideTop',
+                      fill: 'var(--status-warning-fg)',
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  />
+                ))}
                 <XAxis
                   dataKey="simulatedMinute"
-                  tickFormatter={formatMinuteTick}
+                  tickFormatter={formatHourTick}
                   stroke="var(--text-muted)"
                   fontSize={12}
                 />
@@ -222,7 +230,9 @@ export function TelemetryCharts({
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
-                  labelFormatter={(label) => `Minuto simulado: ${label} min`}
+                  labelFormatter={(label) =>
+                    `Tempo simulado: ${formatHourTick(Number(label))}`
+                  }
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Line
@@ -230,7 +240,7 @@ export function TelemetryCharts({
                   type="monotone"
                   dataKey="biomassKg"
                   name="Biomassa (kg)"
-                  stroke="var(--status-stable-fg)"
+                  stroke="var(--brand-primary)"
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -249,7 +259,96 @@ export function TelemetryCharts({
             </ResponsiveContainer>
           </div>
         </Card>
-      </div>
+      )}
+
+      {showAmmonia && (
+        <Card className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-text-primary">
+              Amônia (mg/L) e Temperatura (°C)
+            </h3>
+            <span className="font-mono text-xs text-text-muted">
+              Série temporal simulada
+            </span>
+          </div>
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} syncId={syncId}>
+                <CartesianGrid
+                  stroke="var(--border-default)"
+                  strokeDasharray="3 3"
+                />
+                {faultWindows.map((window, idx) => (
+                  <ReferenceArea
+                    key={`nh3-${window.startMinute}-${window.endMinute}-${idx}`}
+                    x1={window.startMinute}
+                    x2={window.endMinute}
+                    fill="var(--status-warning-bg)"
+                    fillOpacity={0.75}
+                    label={{
+                      value: window.label,
+                      position: 'insideTop',
+                      fill: 'var(--status-warning-fg)',
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  />
+                ))}
+                <XAxis
+                  dataKey="simulatedMinute"
+                  tickFormatter={formatHourTick}
+                  stroke="var(--text-muted)"
+                  fontSize={12}
+                />
+                <YAxis
+                  yAxisId="temp"
+                  stroke="var(--text-muted)"
+                  fontSize={12}
+                  unit="°C"
+                />
+                <YAxis
+                  yAxisId="nh3"
+                  orientation="right"
+                  stroke="var(--text-muted)"
+                  fontSize={12}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-default)',
+                    color: 'var(--text-primary)',
+                    fontSize: '12px',
+                  }}
+                  labelFormatter={(label) =>
+                    `Tempo simulado: ${formatHourTick(Number(label))}`
+                  }
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Line
+                  yAxisId="temp"
+                  type="monotone"
+                  dataKey="tempC"
+                  name="Temperatura (°C)"
+                  stroke="var(--brand-primary)"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="nh3"
+                  type="monotone"
+                  dataKey="nh3MgL"
+                  name="NH₃ (mg/L)"
+                  stroke="var(--status-warning-fg)"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
