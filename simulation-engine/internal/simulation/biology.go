@@ -182,14 +182,15 @@ type minuteContext struct {
 	volM3          float64
 	volL           float64
 	freshRateMin   float64
-	plannedFeedMin float64
-	consumedFeed   float64
+	dailyFeedKg    float64
+	sdaProcessedKg float64
+	tanProcessedKg float64
 	uneatenDecayKg float64
 	tanOxidizedMgL float64
 	o2FishKg       float64
 }
 
-func StepMinute(state SimulationState, input RunInput, params BiologyParams, extraFeedKg float64) SimulationState {
+func StepMinute(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64) SimulationState {
 	volM3 := effectiveSystemVolumeM3(input)
 	mc := minuteContext{
 		volM3:        volM3,
@@ -197,7 +198,7 @@ func StepMinute(state SimulationState, input RunInput, params BiologyParams, ext
 		freshRateMin: (input.FreshWaterFlowM3h / 60.0) / volM3,
 	}
 
-	state, mc = stepFeedingAndGrowth(state, input, params, extraFeedKg, mc)
+	state, mc = stepFeedingAndGrowth(state, input, params, simulatedMinute, extraFeedKg, mc)
 	state, mc = stepNitrogenCycle(state, input, params, mc)
 	state, mc = stepDissolvedOxygen(state, input, params, mc)
 	state = stepCO2AndPH(state, input, mc)
@@ -214,16 +215,28 @@ func effectiveSystemVolumeM3(input RunInput) float64 {
 	return 1.0
 }
 
-func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyParams, extraFeedKg float64, mc minuteContext) (SimulationState, minuteContext) {
-	plannedFeedMin := CalculateDailyFeedAmountKg(state.BiomassKg, input.DailyFeedRatePercent) / 1440.0
-	consumedFeed := plannedFeedMin
-	if state.OdMgL < 3.0 {
-		// Em hipóxia, o peixe para de comer e a ração ofertada vira sobra
-		consumedFeed = 0
-		state.UneatenFeedKg += plannedFeedMin
+func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyParams, simulatedMinute int, extraFeedKg float64, mc minuteContext) (SimulationState, minuteContext) {
+	dailyFeedKg := CalculateDailyFeedAmountKg(state.BiomassKg, input.DailyFeedRatePercent)
+	mealMinutes := ResolveMealMinutes(input.FeedMealsPerDay, input.MealMinutesOfDay)
+
+	mealFeedKg := 0.0
+	if dailyFeedKg > 0 && isMealMinute(simulatedMinute, mealMinutes) {
+		mealFeedKg = dailyFeedKg / float64(len(mealMinutes))
+	}
+
+	if mealFeedKg > 0 {
+		if state.OdMgL < 3.0 {
+			// Em hipóxia, o peixe para de comer e a ração ofertada vira sobra imediata
+			state.UneatenFeedKg += mealFeedKg
+		} else {
+			state.GutFeedKg += mealFeedKg
+		}
 	}
 	state.UneatenFeedKg += extraFeedKg
-	state.CumulativeFeedKg += plannedFeedMin + extraFeedKg
+	state.CumulativeFeedKg += mealFeedKg + extraFeedKg
+
+	var sdaProcessedKg, tanProcessedKg float64
+	state, sdaProcessedKg, tanProcessedKg = advanceDigestionPools(state, params)
 
 	tempFactor := 1.0
 	if state.TempC < 26.0 || state.TempC > 30.0 {
@@ -235,24 +248,28 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 	} else if state.OdMgL < 5.0 {
 		odFactor = 0.5
 	}
-	if params.BaseFCR > 0 {
+	if dailyFeedKg > 0 && params.BaseFCR > 0 {
 		rDay := (input.DailyFeedRatePercent / 100.0) / params.BaseFCR
-		state.AvgWeightGrams *= 1.0 + (rDay/1440.0)*tempFactor*odFactor
+		growthFeedFraction := sdaProcessedKg / dailyFeedKg
+		state.AvgWeightGrams *= 1.0 + rDay*growthFeedFraction*tempFactor*odFactor
 	}
 
 	// Decomposição gradual da ração não consumida (gera DBO e TAN)
 	uneatenDecayKg := state.UneatenFeedKg * 0.05
 	state.UneatenFeedKg -= uneatenDecayKg
 
-	mc.plannedFeedMin = plannedFeedMin
-	mc.consumedFeed = consumedFeed
+	mc.dailyFeedKg = dailyFeedKg
+	mc.sdaProcessedKg = sdaProcessedKg
+	mc.tanProcessedKg = tanProcessedKg
 	mc.uneatenDecayKg = uneatenDecayKg
 	return state, mc
 }
 
 func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyParams, mc minuteContext) (SimulationState, minuteContext) {
-	tanProdKgMin := (CalculateTANProductionKgDay(mc.consumedFeed*1440.0, input.ProteinPercent, params) +
-		CalculateTANProductionKgDay(mc.uneatenDecayKg*1440.0, input.ProteinPercent, params)) / 1440.0
+	tanBasalKgMin := (CalculateTANProductionKgDay(mc.dailyFeedKg, input.ProteinPercent, params) / 1440.0) * params.BasalTANFraction
+	tanPostPrandialKgMin := CalculateTANProductionKgDay(mc.tanProcessedKg, input.ProteinPercent, params) * (1.0 - params.BasalTANFraction)
+	tanUneatenKgMin := CalculateTANProductionKgDay(mc.uneatenDecayKg*1440.0, input.ProteinPercent, params) / 1440.0
+	tanProdKgMin := tanBasalKgMin + tanPostPrandialKgMin + tanUneatenKgMin
 	tanAddedMgL := (tanProdKgMin * 1e6) / mc.volL
 
 	biofilterPassRate := 0.0
@@ -273,9 +290,9 @@ func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyPara
 
 func stepDissolvedOxygen(state SimulationState, input RunInput, params BiologyParams, mc minuteContext) (SimulationState, minuteContext) {
 	odSat := CalculateSaturationODMgL(state.TempC)
-	// Mesmo sem comer em hipóxia, o peixe mantém respiração basal (~30% da demanda normal)
-	effectiveFeedForO2 := math.Max(mc.consumedFeed, mc.plannedFeedMin*0.30)
-	o2FishKg := effectiveFeedForO2 * params.FishO2ConsumptionKgPerKgFeed
+	o2BasalKg := (mc.dailyFeedKg / 1440.0) * params.BasalO2Fraction * params.FishO2ConsumptionKgPerKgFeed
+	o2SdaKg := mc.sdaProcessedKg * (1.0 - params.BasalO2Fraction) * params.FishO2ConsumptionKgPerKgFeed
+	o2FishKg := o2BasalKg + o2SdaKg
 	o2BiofilterKg := ((mc.tanOxidizedMgL * mc.volL) / 1e6) * params.BiofilterO2PerKgTAN
 	o2BodKg := mc.uneatenDecayKg * 1.0
 	o2ConsumedMgL := ((o2FishKg + o2BiofilterKg + o2BodKg) * 1e6) / mc.volL

@@ -179,7 +179,7 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 	// Estável por 60 min
 	stable := NewInitialState(input)
 	for m := 1; m <= 60; m++ {
-		stable = StepMinute(stable, input, params, 0)
+		stable = StepMinute(stable, input, params, m, 0)
 	}
 	if stable.OdMgL < 5.0 {
 		t.Fatalf("expected stable OD >= 5.0, got %.2f", stable.OdMgL)
@@ -190,7 +190,7 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 	outage.AerationActive = false
 	outage.RecirculationActive = false
 	for m := 1; m <= 180; m++ {
-		outage = StepMinute(outage, input, params, 0)
+		outage = StepMinute(outage, input, params, m, 0)
 	}
 	if outage.OdMgL >= 3.0 {
 		t.Fatalf("expected hypoxic OD < 3.0 during outage, got %.2f", outage.OdMgL)
@@ -321,5 +321,99 @@ func TestAdvanceDigestionPools_TemperatureModulation(t *testing.T) {
 	}
 	if warmMax <= coldMax {
 		t.Fatalf("expected warmer temp (30C max=%.6f) to have higher peak than 24C (max=%.6f)", warmMax, coldMax)
+	}
+}
+
+func TestStepMinute_HypoxiaRejectsMealAndStopsGrowth(t *testing.T) {
+	input := RunInput{
+		RunID:                "hypoxia-meal-test",
+		FishCount:            1000,
+		AvgWeightGrams:       500,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      1, // dispara no minuto 720 (12h00)
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+	state.OdMgL = 2.5
+	state.AerationActive = false
+	initialWeight := state.AvgWeightGrams
+
+	state = StepMinute(state, input, params, 720, 0)
+	if state.GutFeedKg != 0 {
+		t.Fatalf("expected GutFeedKg == 0 in hypoxia, got %v", state.GutFeedKg)
+	}
+	if state.UneatenFeedKg <= 0 {
+		t.Fatalf("expected immediate UneatenFeedKg > 0 in hypoxia, got %v", state.UneatenFeedKg)
+	}
+	if state.AvgWeightGrams != initialWeight {
+		t.Fatalf("expected no growth in hypoxia, got %v -> %v", initialWeight, state.AvgWeightGrams)
+	}
+}
+
+func TestStepMinute_ZeroFeedGuardNoNaN(t *testing.T) {
+	input := RunInput{
+		FishCount:            100,
+		AvgWeightGrams:       100,
+		TankVolumeM3:         5,
+		TotalSystemVolumeM3:  6,
+		DailyFeedRatePercent: 0,
+		FeedMealsPerDay:      2,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+	state = StepMinute(state, input, params, 420, 0)
+	if math.IsNaN(state.AvgWeightGrams) || math.IsNaN(state.OdMgL) || math.IsNaN(state.TanMgL) {
+		t.Fatalf("unexpected NaN in state: %+v", state)
+	}
+}
+
+func TestStepMinute_MealFrequencyFlattensPeaks(t *testing.T) {
+	runDay := func(meals int) (minOD, maxTAN float64) {
+		input := RunInput{
+			FishCount:            1000,
+			AvgWeightGrams:       600,
+			TankVolumeM3:         10,
+			TotalSystemVolumeM3:  13.33,
+			AerationCapacity:     0.6,
+			RecirculationFlowM3h: 13.33,
+			FreshWaterFlowM3h:    0.1889,
+			WaterTempCelsius:     28.0,
+			PH:                   7.2,
+			AlkalinityMgLCaCO3:   90.0,
+			DailyFeedRatePercent: 3.0,
+			FeedMealsPerDay:      meals,
+			ProteinPercent:       32.0,
+		}
+		params := DefaultBiologyParams()
+		state := NewInitialState(input)
+		minOD = state.OdMgL
+		for m := 0; m < 1440; m++ {
+			state = StepMinute(state, input, params, m, 0)
+			if state.OdMgL < minOD {
+				minOD = state.OdMgL
+			}
+			if state.TanMgL > maxTAN {
+				maxTAN = state.TanMgL
+			}
+		}
+		return minOD, maxTAN
+	}
+
+	minOD1, maxTAN1 := runDay(1)
+	minOD6, maxTAN6 := runDay(6)
+	if minOD1 >= minOD6 {
+		t.Fatalf("expected 1x/day minOD (%.3f) < 6x/day minOD (%.3f)", minOD1, minOD6)
+	}
+	if maxTAN1 <= maxTAN6 {
+		t.Fatalf("expected 1x/day maxTAN (%.4f) > 6x/day maxTAN (%.4f)", maxTAN1, maxTAN6)
 	}
 }

@@ -337,7 +337,7 @@ func (a *runActor) stepMinute(minute int) bool {
 		emitEventApplied(a.ctx, a.input, ev)
 	}
 
-	a.state = StepMinute(a.state, a.input, a.params, extraFeedKg)
+	a.state = StepMinute(a.state, a.input, a.params, minute, extraFeedKg)
 	a.lastBiomass = a.state.BiomassKg
 	a.updateSummaryExtremes()
 	a.recordTelemetryPoint(minute)
