@@ -15,6 +15,7 @@ public class SimulationRun {
     private final UUID id;
     private final String presetId;
     private final UUID tankId;
+    private final String name;
     private RunStatus status;
     private int speedMultiplier;
     private Integer totalSimulatedMinutes;
@@ -41,9 +42,44 @@ public class SimulationRun {
             Instant startedAt,
             Instant finishedAt
     ) {
+        this(
+                id,
+                presetId,
+                tankId,
+                status,
+                speedMultiplier,
+                totalSimulatedMinutes,
+                configSnapshot,
+                summaryMetrics,
+                failureReason,
+                completionEventId,
+                createdAt,
+                startedAt,
+                finishedAt,
+                null
+        );
+    }
+
+    public SimulationRun(
+            UUID id,
+            String presetId,
+            UUID tankId,
+            RunStatus status,
+            int speedMultiplier,
+            Integer totalSimulatedMinutes,
+            RunConfig configSnapshot,
+            SummaryMetrics summaryMetrics,
+            String failureReason,
+            UUID completionEventId,
+            Instant createdAt,
+            Instant startedAt,
+            Instant finishedAt,
+            String name
+    ) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.presetId = presetId;
         this.tankId = Objects.requireNonNull(tankId, "tankId must not be null");
+        this.name = name;
         this.status = Objects.requireNonNull(status, "status must not be null");
         this.speedMultiplier = speedMultiplier;
         this.totalSimulatedMinutes = totalSimulatedMinutes;
@@ -63,6 +99,17 @@ public class SimulationRun {
             RunConfig config,
             Instant now
     ) {
+        return createPending(id, presetId, tankId, config, now, null);
+    }
+
+    public static SimulationRun createPending(
+            UUID id,
+            String presetId,
+            UUID tankId,
+            RunConfig config,
+            Instant now,
+            String name
+    ) {
         Objects.requireNonNull(config, "config must not be null");
         return new SimulationRun(
                 id,
@@ -77,7 +124,8 @@ public class SimulationRun {
                 null,
                 now,
                 null,
-                null
+                null,
+                name
         );
     }
 
@@ -161,6 +209,10 @@ public class SimulationRun {
 
     public UUID getTankId() {
         return tankId;
+    }
+
+    public String getName() {
+        return name;
     }
 
     public RunStatus getStatus() {

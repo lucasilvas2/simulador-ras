@@ -95,7 +95,8 @@ class RunControllerWebTest {
                   "presetId": "STABLE",
                   "tankId": "11111111-1111-1111-1111-111111111111",
                   "durationSimulatedMinutes": 720,
-                  "initialSpeedMultiplier": 2
+                  "initialSpeedMultiplier": 2,
+                  "name": "Cenário Estável Manhã"
                 }
                 """;
 
@@ -106,6 +107,16 @@ class RunControllerWebTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.runId").value(runId.toString()))
                 .andExpect(jsonPath("$.status").value("PENDING"));
+
+        verify(createAndStartRunUseCase).execute(eq(new CreateAndStartRunUseCase.CreateRunCommand(
+                "STABLE",
+                tankId,
+                null,
+                720,
+                2,
+                null,
+                "Cenário Estável Manhã"
+        )));
     }
 
     @Test
@@ -158,7 +169,8 @@ class RunControllerWebTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(run1Id.toString()))
-                .andExpect(jsonPath("$[0].status").value("COMPLETED"));
+                .andExpect(jsonPath("$[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$[0].name").value("Execução Estável"));
     }
 
     @Test
@@ -351,7 +363,7 @@ class RunControllerWebTest {
 
     private static SimulationRun completedRun(UUID id, String presetId, UUID tankId, SummaryMetrics metrics) {
         Instant created = Instant.parse("2026-12-28T12:00:00Z");
-        SimulationRun run = SimulationRun.createPending(id, presetId, tankId, sampleConfig(), created);
+        SimulationRun run = SimulationRun.createPending(id, presetId, tankId, sampleConfig(), created, "Execução Estável");
         run.markStarted(created.plusSeconds(1));
         run.complete(RunStatus.COMPLETED, 720, metrics, null, UUID.randomUUID(), created.plusSeconds(60));
         return run;

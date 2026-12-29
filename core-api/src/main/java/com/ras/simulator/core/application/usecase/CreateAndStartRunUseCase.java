@@ -27,6 +27,8 @@ import java.util.UUID;
  */
 public class CreateAndStartRunUseCase {
 
+    private static final int MAX_NAME_LENGTH = 120;
+
     private final TankRepository tankRepository;
     private final PresetRepository presetRepository;
     private final RunRepository runRepository;
@@ -53,8 +55,19 @@ public class CreateAndStartRunUseCase {
             BatchConfig batchOverride,
             Integer durationSimulatedMinutes,
             Integer initialSpeedMultiplier,
-            List<ScheduledFault> scheduledFaults
+            List<ScheduledFault> scheduledFaults,
+            String name
     ) {
+        public CreateRunCommand(
+                String presetId,
+                UUID tankId,
+                BatchConfig batchOverride,
+                Integer durationSimulatedMinutes,
+                Integer initialSpeedMultiplier,
+                List<ScheduledFault> scheduledFaults
+        ) {
+            this(presetId, tankId, batchOverride, durationSimulatedMinutes, initialSpeedMultiplier, scheduledFaults, null);
+        }
     }
 
     public SimulationRun execute(CreateRunCommand command) {
@@ -87,10 +100,13 @@ public class CreateAndStartRunUseCase {
 
         RunConfig config = new RunConfig(batch, duration, speedMultiplier, faultsWithIds);
         RunInputValidator.validateRunConfig(config);
+        String normalizedName = normalizeAndValidateName(command.name());
 
         Instant now = Instant.now();
         String normalizedPresetId = preset != null ? preset.id() : null;
-        SimulationRun run = SimulationRun.createPending(UUID.randomUUID(), normalizedPresetId, tank.id(), config, now);
+        SimulationRun run = SimulationRun.createPending(
+                UUID.randomUUID(), normalizedPresetId, tank.id(), config, now, normalizedName
+        );
         runRepository.save(run);
 
         try {
@@ -109,6 +125,20 @@ public class CreateAndStartRunUseCase {
         }
 
         return run;
+    }
+
+    private static String normalizeAndValidateName(String rawName) {
+        if (rawName == null) {
+            return null;
+        }
+        String trimmed = rawName.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > MAX_NAME_LENGTH) {
+            throw new ValidationException("name deve ter no máximo " + MAX_NAME_LENGTH + " caracteres");
+        }
+        return trimmed;
     }
 
     private SimulationPreset resolvePreset(String presetId) {

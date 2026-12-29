@@ -80,7 +80,8 @@ public class RunController {
                 request.batch(),
                 request.durationSimulatedMinutes(),
                 request.initialSpeedMultiplier(),
-                request.scheduledFaults()
+                request.scheduledFaults(),
+                request.name()
         );
         return CreateRunResponse.from(createAndStartRunUseCase.execute(command));
     }

@@ -15,6 +15,7 @@ public record CreateRunRequest(
         BatchConfig batch,
         Integer durationSimulatedMinutes,
         Integer initialSpeedMultiplier,
-        List<ScheduledFault> scheduledFaults
+        List<ScheduledFault> scheduledFaults,
+        String name
 ) {
 }

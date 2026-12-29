@@ -34,6 +34,9 @@ public class SimulationRunEntity {
     @Column(name = "tank_id", nullable = false)
     private UUID tankId;
 
+    @Column(name = "name", length = 120)
+    private String name;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private RunStatus status;
@@ -82,6 +85,7 @@ public class SimulationRunEntity {
         entity.id = run.getId();
         entity.presetId = run.getPresetId();
         entity.tankId = run.getTankId();
+        entity.name = run.getName();
         entity.status = run.getStatus();
         entity.speedMultiplier = run.getSpeedMultiplier();
         entity.totalSimulatedMinutes = run.getTotalSimulatedMinutes();
@@ -113,7 +117,8 @@ public class SimulationRunEntity {
                 completionEventId,
                 createdAt,
                 startedAt,
-                finishedAt
+                finishedAt,
+                name
         );
     }
 }

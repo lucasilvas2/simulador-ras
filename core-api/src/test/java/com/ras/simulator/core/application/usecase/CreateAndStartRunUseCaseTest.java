@@ -130,6 +130,56 @@ class CreateAndStartRunUseCaseTest {
         ))).isInstanceOf(ValidationException.class);
     }
 
+    @Test
+    void normalizesNameWithTrimAndConvertsBlankToNull() {
+        InMemoryTankRepository tankRepo = new InMemoryTankRepository(List.of(defaultTank()));
+        InMemoryPresetRepository presetRepo = new InMemoryPresetRepository(List.of(powerOutagePreset()));
+        InMemoryRunRepository runRepo = new InMemoryRunRepository();
+        FakeCommandPublisher commandPublisher = new FakeCommandPublisher();
+
+        CreateAndStartRunUseCase useCase = new CreateAndStartRunUseCase(
+                tankRepo, presetRepo, runRepo, commandPublisher
+        );
+
+        SimulationRun trimmedRun = useCase.execute(new CreateAndStartRunUseCase.CreateRunCommand(
+                "POWER_OUTAGE", null, null, null, 1, null, "  Teste Queda Energia  "
+        ));
+        assertThat(trimmedRun.getName()).isEqualTo("Teste Queda Energia");
+
+        SimulationRun blankRun = useCase.execute(new CreateAndStartRunUseCase.CreateRunCommand(
+                "POWER_OUTAGE", null, null, null, 1, null, "   "
+        ));
+        assertThat(blankRun.getName()).isNull();
+
+        SimulationRun nullRun = useCase.execute(new CreateAndStartRunUseCase.CreateRunCommand(
+                "POWER_OUTAGE", null, null, null, 1, null, null
+        ));
+        assertThat(nullRun.getName()).isNull();
+    }
+
+    @Test
+    void throwsValidationExceptionWhenNameExceeds120Characters() {
+        InMemoryTankRepository tankRepo = new InMemoryTankRepository(List.of(defaultTank()));
+        InMemoryPresetRepository presetRepo = new InMemoryPresetRepository(List.of(powerOutagePreset()));
+        InMemoryRunRepository runRepo = new InMemoryRunRepository();
+        FakeCommandPublisher commandPublisher = new FakeCommandPublisher();
+
+        CreateAndStartRunUseCase useCase = new CreateAndStartRunUseCase(
+                tankRepo, presetRepo, runRepo, commandPublisher
+        );
+
+        String overLimitName = "a".repeat(121);
+        assertThatThrownBy(() -> useCase.execute(new CreateAndStartRunUseCase.CreateRunCommand(
+                "POWER_OUTAGE", null, null, null, 1, null, overLimitName
+        ))).isInstanceOf(ValidationException.class);
+
+        String exactLimitName = "a".repeat(120);
+        SimulationRun created = useCase.execute(new CreateAndStartRunUseCase.CreateRunCommand(
+                "POWER_OUTAGE", null, null, null, 1, null, "  " + exactLimitName + "  "
+        ));
+        assertThat(created.getName()).isEqualTo(exactLimitName);
+    }
+
     private static final class InMemoryTankRepository implements TankRepository {
         private final Map<UUID, Tank> storage = new LinkedHashMap<>();
 
