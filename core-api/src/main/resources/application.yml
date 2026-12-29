@@ -1,0 +1,31 @@
+server:
+  port: ${CORE_API_PORT:8080}
+
+spring:
+  application:
+    name: core-api
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:simulador_ras}
+    username: ${POSTGRES_USER:ras_user}
+    password: ${POSTGRES_PASSWORD:ras_password}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:ras_user}
+    password: ${RABBITMQ_PASS:ras_password}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
