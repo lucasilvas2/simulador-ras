@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Flame,
-  Lock,
   OctagonAlert,
 } from 'lucide-react';
 import { runsApi } from '../../../shared/api/runsApi';
@@ -79,9 +78,6 @@ export function InterventionPanel({
   const isTerminal = runStatus === null || TERMINAL_STATUSES.has(runStatus);
   const activeAerationOff = getLatestActiveAerationOff(events);
   const latestTempChange = getLatestTempChange(events);
-  const appliedOverfeedings = events.filter(
-    (ev) => ev.kind === 'OVERFEEDING' && ev.status === 'APPLIED'
-  );
 
   async function handleInjectAerationOff() {
     setSubmitError(null);
@@ -189,11 +185,6 @@ export function InterventionPanel({
     }
   }
 
-  const hasAnyEventState =
-    Boolean(activeAerationOff) ||
-    Boolean(latestTempChange) ||
-    appliedOverfeedings.length > 0;
-
   return (
     <Card className="space-y-4">
       <h2 className="text-base font-semibold text-text-primary">
@@ -295,100 +286,65 @@ export function InterventionPanel({
         </Button>
       </div>
 
-      <div className="space-y-2.5">
-        <h3 className="text-xs font-semibold text-text-secondary">
-          Estado dos eventos (física real)
-        </h3>
-
-        {!hasAnyEventState && (
-          <p className="rounded-lg border border-border-default bg-bg-subtle p-3 text-xs text-text-muted">
-            Nenhum evento aplicado até o momento.
-          </p>
-        )}
-
-        {activeAerationOff && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-status-critical-fg/40 bg-status-critical-bg p-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-status-critical-fg">
-                <OctagonAlert className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                <span className="truncate">
-                  Aeração desligada ({formatClock(activeAerationOff.simulatedMinute)})
-                </span>
-              </div>
-              <p className="text-xs text-status-critical-fg">
-                Duração:{' '}
-                {typeof activeAerationOff.details.durationMinutes === 'number'
-                  ? `${activeAerationOff.details.durationMinutes} min`
-                  : 'manual'}
-              </p>
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              className="shrink-0"
-              disabled={isTerminal || isSubmitting}
-              onClick={handleRestoreAeration}
-            >
-              Religar aeração
-            </Button>
-          </div>
-        )}
-
-        {latestTempChange && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-status-warning-fg/40 bg-status-warning-bg p-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-status-warning-fg">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                <span className="truncate">
-                  Alvo térmico:{' '}
-                  {typeof latestTempChange.details.targetTempCelsius === 'number'
-                    ? `${latestTempChange.details.targetTempCelsius} °C`
-                    : 'ajustado'}
-                </span>
-              </div>
-              <p className="text-xs text-status-warning-fg">
-                Ajustada às {formatClock(latestTempChange.simulatedMinute)}
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="shrink-0"
-              disabled={isTerminal || isSubmitting}
-              onClick={() => setActiveTab('temp')}
-            >
-              Ajustar °C
-            </Button>
-          </div>
-        )}
-
-        {appliedOverfeedings.map((ev) => {
-          const extraKg =
-            typeof ev.details.extraFeedKg === 'number'
-              ? ev.details.extraFeedKg
-              : null;
-          return (
-            <div
-              key={ev.eventId || ev.id}
-              className="flex items-start gap-2 rounded-lg border border-border-default bg-bg-subtle p-3 text-xs"
-            >
-              <Lock
-                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted"
-                aria-hidden={true}
-              />
-              <div className="space-y-0.5">
-                <p className="font-semibold text-text-primary">
-                  Superalimentação
-                  {extraKg !== null ? ` (+${extraKg} kg)` : ''}
-                </p>
-                <p className="text-text-muted">
-                  Lançada às {formatClock(ev.simulatedMinute)} · Irreversível
+      {(activeAerationOff || latestTempChange) && (
+        <div className="space-y-2.5">
+          {activeAerationOff && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-status-critical-fg/40 bg-status-critical-bg p-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-status-critical-fg">
+                  <OctagonAlert className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                  <span className="truncate">
+                    Aeração desligada ({formatClock(activeAerationOff.simulatedMinute)})
+                  </span>
+                </div>
+                <p className="text-xs text-status-critical-fg">
+                  Duração:{' '}
+                  {typeof activeAerationOff.details.durationMinutes === 'number'
+                    ? `${activeAerationOff.details.durationMinutes} min`
+                    : 'manual'}
                 </p>
               </div>
+              <Button
+                variant="primary"
+                size="sm"
+                className="shrink-0"
+                disabled={isTerminal || isSubmitting}
+                onClick={handleRestoreAeration}
+              >
+                Religar aeração
+              </Button>
             </div>
-          );
-        })}
-      </div>
+          )}
+
+          {latestTempChange && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-status-warning-fg/40 bg-status-warning-bg p-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-status-warning-fg">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                  <span className="truncate">
+                    Alvo térmico:{' '}
+                    {typeof latestTempChange.details.targetTempCelsius === 'number'
+                      ? `${latestTempChange.details.targetTempCelsius} °C`
+                      : 'ajustado'}
+                  </span>
+                </div>
+                <p className="text-xs text-status-warning-fg">
+                  Ajustada às {formatClock(latestTempChange.simulatedMinute)}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="shrink-0"
+                disabled={isTerminal || isSubmitting}
+                onClick={() => setActiveTab('temp')}
+              >
+                Ajustar °C
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {submitError && (
         <div

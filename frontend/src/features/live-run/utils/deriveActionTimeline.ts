@@ -24,6 +24,15 @@ export interface TelemetryEventMarker {
   kind: string;
 }
 
+const INTERNAL_LIFECYCLE_KINDS = new Set([
+  'RUN_STARTED',
+  'RUN_PAUSED',
+  'RUN_RESUMED',
+  'RUN_COMPLETED',
+  'RUN_STOPPED',
+  'RUN_FAILED',
+]);
+
 export function formatSimClock(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const mins = minutes % 60;
@@ -58,6 +67,9 @@ function describeFaultTitle(
         : '';
     return `Superalimentação${kg}`;
   }
+  if (kind === 'FILTER_DEGRADATION') {
+    return 'Degradação do Biofiltro';
+  }
   return kind;
 }
 
@@ -66,6 +78,7 @@ function shortKindLabel(kind: string): string {
   if (kind === 'RESTORE_AERATION') return 'Aeração religada';
   if (kind === 'TEMP_CHANGE') return 'Alteração térmica';
   if (kind === 'OVERFEEDING') return 'Superalimentação';
+  if (kind === 'FILTER_DEGRADATION') return 'Degradação do Biofiltro';
   return kind;
 }
 
@@ -145,6 +158,7 @@ export function deriveActionTimeline(
 
   for (const ev of events) {
     if (ev.status !== 'APPLIED') continue;
+    if (INTERNAL_LIFECYCLE_KINDS.has(ev.kind)) continue;
     if (ev.action === 'CANCEL_SCHEDULED' || ev.kind === 'CANCEL_SCHEDULED') {
       continue;
     }
@@ -188,6 +202,7 @@ export function deriveEventMarkers(events: RunEvent[]): TelemetryEventMarker[] {
     .filter(
       (ev) =>
         ev.status === 'APPLIED' &&
+        !INTERNAL_LIFECYCLE_KINDS.has(ev.kind) &&
         ev.action !== 'CANCEL_SCHEDULED' &&
         ev.kind !== 'CANCEL_SCHEDULED'
     )

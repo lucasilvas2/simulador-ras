@@ -59,7 +59,7 @@ export function TankSchematicCard({
         </span>
       </div>
 
-      <div className="space-y-3 rounded-xl border-2 border-brand-primary/30 bg-brand-subtle/60 p-3">
+      <div className="min-h-[168px] flex flex-col justify-between rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             className={cn(
@@ -93,9 +93,11 @@ export function TankSchematicCard({
           </span>
         </div>
 
-        <p className="text-center font-mono text-xs text-text-primary">
+        <p className="whitespace-nowrap text-center font-mono text-xs text-text-primary">
           {density} · Trato contínuo ·{' '}
-          {tank ? `${tank.recirculationFlowM3h} m³/h` : '—'}
+          {tank
+            ? `${tank.recirculationFlowM3h.toFixed(1).replace('.', ',')} m³/h`
+            : '—'}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2">

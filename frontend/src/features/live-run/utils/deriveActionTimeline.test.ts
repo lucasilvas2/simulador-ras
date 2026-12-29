@@ -100,4 +100,39 @@ describe('deriveActionTimeline', () => {
       { minute: 75, label: '01h15 · Superalimentação', kind: 'OVERFEEDING' },
     ]);
   });
+
+  it('humanizes FILTER_DEGRADATION and ignores internal lifecycle events in timeline and markers', () => {
+    const events = [
+      makeEvent({ id: 'ev-start', kind: 'RUN_STARTED', simulatedMinute: 0 }),
+      makeEvent({ id: 'ev-pause', kind: 'RUN_PAUSED', simulatedMinute: 10 }),
+      makeEvent({ id: 'ev-resume', kind: 'RUN_RESUMED', simulatedMinute: 20 }),
+      makeEvent({ id: 'ev-complete', kind: 'RUN_COMPLETED', simulatedMinute: 30 }),
+      makeEvent({ id: 'ev-stop', kind: 'RUN_STOPPED', simulatedMinute: 40 }),
+      makeEvent({ id: 'ev-fail', kind: 'RUN_FAILED', simulatedMinute: 50 }),
+      makeEvent({
+        id: 'ev-filter',
+        kind: 'FILTER_DEGRADATION',
+        simulatedMinute: 60,
+        details: {},
+      }),
+    ];
+
+    const items = deriveActionTimeline([], events, 120, false);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'FILTER_DEGRADATION',
+      title: 'Degradação do Biofiltro',
+      minute: 60,
+      status: 'APPLIED',
+    });
+
+    const markers = deriveEventMarkers(events);
+    expect(markers).toEqual([
+      {
+        minute: 60,
+        label: '01h00 · Degradação do Biofiltro',
+        kind: 'FILTER_DEGRADATION',
+      },
+    ]);
+  });
 });

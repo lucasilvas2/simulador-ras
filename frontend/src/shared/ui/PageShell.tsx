@@ -55,11 +55,16 @@ export function PortfolioFooter() {
 
 export function PageShell({ children, className, wide }: PageShellProps) {
   return (
-    <div className="flex min-h-screen flex-col bg-bg-canvas text-text-primary">
+    <div
+      className={cn(
+        'flex min-h-screen flex-col bg-bg-canvas text-text-primary',
+        wide && 'lg:h-screen lg:overflow-hidden'
+      )}
+    >
       <AppHeader wide={wide} />
       <main
         className={cn(
-          'mx-auto w-full flex-1 px-4 py-6 sm:px-6',
+          'mx-auto min-h-0 w-full flex-1 px-4 py-6 sm:px-6',
           wide ? 'max-w-[1440px]' : 'max-w-[1118px]',
           className
         )}

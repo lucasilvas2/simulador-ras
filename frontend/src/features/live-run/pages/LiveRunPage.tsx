@@ -161,13 +161,15 @@ export function LiveRunPage() {
     : null;
 
   const title = snapshot?.tank
-    ? `${snapshot.tank.name} (${snapshot.tank.volumeM3} m³)`
+    ? snapshot.tank.name.includes('m³')
+      ? snapshot.tank.name
+      : `${snapshot.tank.name} (${snapshot.tank.volumeM3} m³)`
     : 'Painel Ao Vivo';
 
   return (
     <PageShell
       wide
-      className="flex flex-col gap-3 py-3 lg:h-[calc(100vh-64px)] lg:overflow-hidden"
+      className="flex flex-col gap-3 py-3"
     >
       <LiveTopHud
         runId={runId}
@@ -191,17 +193,23 @@ export function LiveRunPage() {
         volumeM3={snapshot?.tank?.volumeM3 ?? null}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[340px_1fr_340px] lg:grid-rows-[auto_1fr]">
-        <div className="lg:col-start-1 lg:row-start-1">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_1fr_340px]">
+        <div className="flex min-h-0 flex-col gap-3">
           <TankSchematicCard
             latestPoint={latestPoint}
             tank={snapshot?.tank ?? null}
             events={events}
             currentMinute={currentMinute}
           />
+          <ActionTimelineCard
+            runId={runId}
+            items={timelineItems}
+            rejectionError={latestCancelRejection}
+            className="min-h-0 flex-1"
+          />
         </div>
 
-        <div className="min-h-0 overflow-y-auto pr-1 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+        <div className="min-h-0 overflow-y-auto pr-1">
           <TelemetryCharts
             points={points}
             syncId="ras-live"
@@ -211,58 +219,50 @@ export function LiveRunPage() {
           />
         </div>
 
-        <ActionTimelineCard
-          runId={runId}
-          items={timelineItems}
-          rejectionError={latestCancelRejection}
-          className="min-h-0 lg:col-start-1 lg:row-start-2"
-        />
-
-        <div className="lg:col-start-3 lg:row-start-1">
+        <div className="flex min-h-0 flex-col gap-3">
           <InterventionPanel
             runId={runId}
             runStatus={status}
             events={events}
           />
+          <Card className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+            <h2 className="text-sm font-semibold text-text-primary">
+              Alertas Ativos
+            </h2>
+
+            {recentAlerts.length === 0 ? (
+              <p className="text-xs text-text-muted">
+                Nenhum alerta emitido até o momento.
+              </p>
+            ) : (
+              <ul className="space-y-2.5">
+                {recentAlerts.map((alert) => {
+                  const badgeStatus: RasStatus =
+                    alert.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING';
+                  return (
+                    <li
+                      key={alert.eventId || alert.id}
+                      className={cn(
+                        'space-y-1.5 rounded-lg border bg-bg-surface p-3',
+                        semioticCardBorder(badgeStatus)
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge status={badgeStatus} />
+                        <span className="font-mono text-xs text-text-muted">
+                          {formatSimClock(alert.simulatedMinute)} simulado
+                        </span>
+                      </div>
+                      <p className="text-xs text-text-primary">
+                        {alert.message}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
         </div>
-
-        <Card className="min-h-0 space-y-3 overflow-y-auto lg:col-start-3 lg:row-start-2">
-          <h2 className="text-sm font-semibold text-text-primary">
-            Alertas Ativos
-          </h2>
-
-          {recentAlerts.length === 0 ? (
-            <p className="text-xs text-text-muted">
-              Nenhum alerta emitido até o momento.
-            </p>
-          ) : (
-            <ul className="space-y-2.5">
-              {recentAlerts.map((alert) => {
-                const badgeStatus: RasStatus =
-                  alert.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING';
-                return (
-                  <li
-                    key={alert.eventId || alert.id}
-                    className={cn(
-                      'space-y-1.5 rounded-lg border bg-bg-surface p-3',
-                      semioticCardBorder(badgeStatus)
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <StatusBadge status={badgeStatus} />
-                      <span className="font-mono text-xs text-text-muted">
-                        {formatSimClock(alert.simulatedMinute)} simulado
-                      </span>
-                    </div>
-                    <p className="text-xs text-text-primary">
-                      {alert.message}
-                    </p>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Card>
       </div>
     </PageShell>
   );

@@ -66,4 +66,20 @@ describe('TankSchematicCard', () => {
     expect(screen.getByText(/24,8 kg\/m³/)).toBeInTheDocument();
     expect(screen.getByText(/Trato contínuo/i)).toBeInTheDocument();
   });
+
+  it('formats recirculation flow with comma and renders tank stage with min-h-[168px] and bg-sky-50/90', () => {
+    const { container } = render(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={{ ...tank, recirculationFlowM3h: 13.33 }}
+        events={[]}
+        currentMinute={102}
+      />
+    );
+
+    expect(screen.getByText(/13,3 m³\/h/)).toBeInTheDocument();
+    const stage = container.querySelector('.min-h-\\[168px\\]');
+    expect(stage).not.toBeNull();
+    expect(stage).toHaveClass('bg-sky-50/90');
+  });
 });
