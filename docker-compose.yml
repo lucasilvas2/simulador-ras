@@ -53,6 +53,20 @@ services:
     networks:
       - ras-net
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: simulador-ras-frontend
+    environment:
+      CORE_API_UPSTREAM: ${CORE_API_UPSTREAM:-host.docker.internal:8080}
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - ras-net
+
 volumes:
   postgres_data:
   redis_data:
