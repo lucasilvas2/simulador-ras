@@ -39,3 +39,45 @@ func TestFaultTracker_ScheduledAndLiveInterventions(t *testing.T) {
 		t.Fatalf("expected CANCEL_SCHEDULED REJECTED, got %+v", rejectEv)
 	}
 }
+
+func TestFaultTracker_InjectAerationOffRespectsDurationMinutes(t *testing.T) {
+	ft := NewFaultTracker(nil)
+	state := SimulationState{AerationActive: true, BiofilterEfficiency: 1.0, TempC: 27.0}
+
+	state, ev := ft.ApplyIntervention(5, state, RunCommand{
+		Kind:      "INTERVENE",
+		Action:    "INJECT",
+		EventType: "AERATION_OFF",
+		Params:    map[string]any{"durationMinutes": float64(10)},
+	})
+	if state.AerationActive {
+		t.Fatal("expected aeration off immediately after INJECT")
+	}
+	if ev.Status != "APPLIED" || ev.Kind != "FAULT_STARTED" || ev.Action != "AERATION_OFF" {
+		t.Fatalf("expected FAULT_STARTED/AERATION_OFF APPLIED, got %+v", ev)
+	}
+	if ev.Details["durationMinutes"] != float64(10) {
+		t.Fatalf("expected durationMinutes=10 in details, got %+v", ev.Details)
+	}
+	if ev.TargetEventID != nil {
+		t.Fatalf("expected nil TargetEventID for INJECT (DB uuid column), got %v", *ev.TargetEventID)
+	}
+
+	// Minuto 14: ainda dentro dos 10 min (5..14)
+	state, _, events := ft.AdvanceMinute(14, state)
+	if state.AerationActive || len(events) != 0 {
+		t.Fatalf("expected aeration still off at minute 14, active=%v events=%+v", state.AerationActive, events)
+	}
+
+	// Minuto 15 (5 + 10): deve religar automaticamente e emitir FAULT_ENDED
+	state, _, events = ft.AdvanceMinute(15, state)
+	if !state.AerationActive {
+		t.Fatal("expected aeration restored at minute 15")
+	}
+	if len(events) != 1 || events[0].Kind != "FAULT_ENDED" || events[0].Action != "AERATION_OFF" {
+		t.Fatalf("expected FAULT_ENDED/AERATION_OFF at minute 15, got %+v", events)
+	}
+	if events[0].TargetEventID != nil {
+		t.Fatalf("expected nil TargetEventID on FAULT_ENDED for INJECT, got %v", *events[0].TargetEventID)
+	}
+}

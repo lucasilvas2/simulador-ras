@@ -5,6 +5,7 @@ import com.ras.simulator.core.domain.model.BatchConfig;
 import com.ras.simulator.core.domain.model.RunConfig;
 import com.ras.simulator.core.domain.model.ScheduledFault;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -20,7 +21,7 @@ public final class RunInputValidator {
             "PAUSE", "RESUME", "SET_SPEED", "FAST_FORWARD", "STOP"
     );
     private static final Set<String> ALLOWED_INTERVENE_ACTIONS = Set.of(
-            "INJECT", "RESTORE_AERATION", "ADJUST_TEMP", "CANCEL_SCHEDULED"
+            "INJECT", "RESTORE_AERATION", "ADJUST_TEMP", "CANCEL_SCHEDULED", "CANCEL_NEXT_MEAL"
     );
 
     private RunInputValidator() {
@@ -83,6 +84,11 @@ public final class RunInputValidator {
                     throw new ValidationException("targetEventId é obrigatório para CANCEL_SCHEDULED");
                 }
             }
+            case "CANCEL_NEXT_MEAL" -> {
+                if (!"MEAL_FEED".equals(eventType)) {
+                    throw new ValidationException("eventType deve ser MEAL_FEED para CANCEL_NEXT_MEAL");
+                }
+            }
             case "ADJUST_TEMP" -> requireFiniteNumber(safeParams, "targetTempCelsius");
             case "INJECT" -> {
                 if (eventType == null || eventType.isBlank()) {
@@ -127,6 +133,23 @@ public final class RunInputValidator {
                 || batch.proteinPercent() <= 0.0
                 || batch.proteinPercent() > 100.0) {
             throw new ValidationException("proteinPercent deve estar no intervalo (0, 100]");
+        }
+        validateMealMinutesOfDay(batch.mealMinutesOfDay());
+    }
+
+    private static void validateMealMinutesOfDay(List<Integer> mealMinutesOfDay) {
+        if (mealMinutesOfDay == null || mealMinutesOfDay.isEmpty()) {
+            return;
+        }
+        int previous = -1;
+        for (Integer minute : mealMinutesOfDay) {
+            if (minute == null || minute < 0 || minute > 1439) {
+                throw new ValidationException("mealMinutesOfDay deve conter valores inteiros entre 0 e 1439");
+            }
+            if (minute <= previous) {
+                throw new ValidationException("mealMinutesOfDay deve estar em ordem estritamente crescente sem duplicatas");
+            }
+            previous = minute;
         }
     }
 

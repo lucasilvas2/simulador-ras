@@ -1,14 +1,30 @@
 import { useState } from 'react';
-import { Ban, CheckCircle2, Clock, Loader2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  X,
+} from 'lucide-react';
 import { runsApi } from '../../../shared/api/runsApi';
 import { Button } from '../../../shared/ui/Button';
 import { Card } from '../../../shared/ui/Card';
 import { cn } from '../../../shared/ui/cn';
 import {
   formatSimClock,
+  type ActionTimelineCategory,
   type ActionTimelineItem,
   type ActionTimelineStatus,
 } from '../utils/deriveActionTimeline';
+
+type TimelineFilter = 'ALL' | ActionTimelineCategory;
+
+const FILTER_OPTIONS: { value: TimelineFilter; label: string }[] = [
+  { value: 'ALL', label: 'Todos' },
+  { value: 'FAULT', label: 'Falhas' },
+  { value: 'MEAL', label: 'Tratos' },
+];
 
 export interface ActionTimelineCardProps {
   runId: string;
@@ -47,7 +63,36 @@ const STATUS_STYLE: Record<
   },
 };
 
-function StatusIcon({ status }: { status: ActionTimelineStatus }) {
+function resolveItemStyle(item: ActionTimelineItem) {
+  if (item.isHypoxiaWarning) {
+    return {
+      border: 'border-status-warning-fg/50',
+      bg: 'bg-status-warning-bg',
+      badgeText: STATUS_STYLE[item.status].badgeText,
+      badgeColor: 'text-status-warning-fg',
+    };
+  }
+  if (item.category === 'MEAL' && item.status === 'APPLIED') {
+    return {
+      border: 'border-border-default',
+      bg: 'bg-bg-surface',
+      badgeText: STATUS_STYLE.APPLIED.badgeText,
+      badgeColor: 'text-text-secondary',
+    };
+  }
+  return STATUS_STYLE[item.status];
+}
+
+function StatusIcon({
+  status,
+  isHypoxiaWarning,
+}: {
+  status: ActionTimelineStatus;
+  isHypoxiaWarning?: boolean;
+}) {
+  if (isHypoxiaWarning) {
+    return <AlertTriangle className="h-3.5 w-3.5" aria-hidden={true} />;
+  }
   if (status === 'SCHEDULED') {
     return <Clock className="h-3.5 w-3.5" aria-hidden={true} />;
   }
@@ -66,18 +111,31 @@ export function ActionTimelineCard({
   rejectionError,
   className,
 }: ActionTimelineCardProps) {
+  const [filter, setFilter] = useState<TimelineFilter>('ALL');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const displayedError = errorMessage ?? rejectionError;
 
-  async function handleCancel(faultEventId: string) {
+  const filteredItems =
+    filter === 'ALL'
+      ? items
+      : items.filter((item) => item.category === filter);
+
+  async function handleCancel(item: ActionTimelineItem) {
     setErrorMessage(null);
-    setCancellingId(faultEventId);
+    setCancellingId(item.id);
     try {
-      await runsApi.intervene(runId, {
-        action: 'CANCEL_SCHEDULED',
-        targetEventId: faultEventId,
-      });
+      if (item.cancelAction === 'CANCEL_NEXT_MEAL') {
+        await runsApi.intervene(runId, {
+          action: 'CANCEL_NEXT_MEAL',
+          eventType: 'MEAL_FEED',
+        });
+      } else if (item.faultEventId) {
+        await runsApi.intervene(runId, {
+          action: 'CANCEL_SCHEDULED',
+          targetEventId: item.faultEventId,
+        });
+      }
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Erro ao cancelar ação agendada.'
@@ -98,6 +156,32 @@ export function ActionTimelineCard({
         </span>
       </div>
 
+      <div
+        role="group"
+        aria-label="Filtrar linha do tempo"
+        className="inline-flex w-fit items-center gap-1 rounded-lg border border-border-default bg-bg-subtle p-0.5"
+      >
+        {FILTER_OPTIONS.map((option) => {
+          const isActive = filter === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={isActive}
+              onClick={() => setFilter(option.value)}
+              className={cn(
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                isActive
+                  ? 'bg-bg-surface text-text-primary shadow-xs'
+                  : 'text-text-secondary hover:text-text-primary'
+              )}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
       {displayedError && (
         <p
           role="alert"
@@ -107,16 +191,23 @@ export function ActionTimelineCard({
         </p>
       )}
 
-      {items.length === 0 ? (
+      {filteredItems.length === 0 ? (
         <p className="text-xs text-text-muted">
-          Nenhuma ação agendada ou aplicada até o momento.
+          {items.length === 0
+            ? 'Nenhuma ação agendada ou aplicada até o momento.'
+            : 'Nenhuma ação encontrada para este filtro.'}
         </p>
       ) : (
         <ul className="space-y-2.5 overflow-y-auto pr-1">
-          {items.map((item) => {
-            const st = STATUS_STYLE[item.status];
-            const isBusy =
-              item.faultEventId !== null && cancellingId === item.faultEventId;
+          {filteredItems.map((item) => {
+            const st = resolveItemStyle(item);
+            const isBusy = cancellingId === item.id;
+            const showCancelButton =
+              !item.isCancelConfirmed &&
+              item.canCancel &&
+              (item.cancelAction === 'CANCEL_NEXT_MEAL' ||
+                item.faultEventId !== null);
+
             return (
               <li
                 key={item.id}
@@ -133,24 +224,33 @@ export function ActionTimelineCard({
                       st.badgeColor
                     )}
                   >
-                    <StatusIcon status={item.status} />
+                    <StatusIcon
+                      status={item.status}
+                      isHypoxiaWarning={item.isHypoxiaWarning}
+                    />
                     <span>
                       {st.badgeText} · {formatSimClock(item.minute)}
                     </span>
                   </span>
 
-                  {item.canCancel && item.faultEventId && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => handleCancel(item.faultEventId!)}
-                      className="h-7 px-2 text-xs"
-                    >
-                      <X className="h-3 w-3" aria-hidden={true} />
-                      <span>{isBusy ? 'Cancelando...' : 'Cancelar'}</span>
-                    </Button>
+                  {item.isCancelConfirmed ? (
+                    <span className="inline-flex items-center rounded-md border border-border-default bg-bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary">
+                      Cancelamento confirmado
+                    </span>
+                  ) : (
+                    showCancelButton && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => handleCancel(item)}
+                        className="h-7 px-2 text-xs"
+                      >
+                        <X className="h-3 w-3" aria-hidden={true} />
+                        <span>{isBusy ? 'Cancelando...' : 'Cancelar'}</span>
+                      </Button>
+                    )
                   )}
                 </div>
 

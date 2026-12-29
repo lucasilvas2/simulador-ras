@@ -9,6 +9,7 @@ export interface TankSchematicCardProps {
   tank: TankResponse | null;
   events: RunEvent[];
   currentMinute: number;
+  feedMealsPerDay?: number | null;
   className?: string;
 }
 
@@ -19,6 +20,7 @@ export function TankSchematicCard({
   tank,
   events,
   currentMinute,
+  feedMealsPerDay,
   className,
 }: TankSchematicCardProps) {
   let aerationOffEvent: RunEvent | null = null;
@@ -27,13 +29,29 @@ export function TankSchematicCard({
 
   for (const ev of events) {
     if (ev.status !== 'APPLIED') continue;
-    if (ev.kind === 'AERATION_OFF') {
+    const isFaultStart = ev.kind === 'FAULT_STARTED';
+    const isFaultEnd = ev.kind === 'FAULT_ENDED';
+
+    if (
+      ev.kind === 'AERATION_OFF' ||
+      (isFaultStart && ev.action === 'AERATION_OFF')
+    ) {
       aerationOffEvent = ev;
-    } else if (ev.action === 'RESTORE_AERATION' || ev.kind === 'RESTORE_AERATION') {
+    } else if (
+      ev.action === 'RESTORE_AERATION' ||
+      ev.kind === 'RESTORE_AERATION' ||
+      (isFaultEnd && ev.action === 'AERATION_OFF')
+    ) {
       aerationOffEvent = null;
-    } else if (ev.kind === 'TEMP_CHANGE') {
+    } else if (
+      ev.kind === 'TEMP_CHANGE' ||
+      (isFaultStart && ev.action === 'TEMP_CHANGE')
+    ) {
       latestTempEvent = ev;
-    } else if (ev.kind === 'OVERFEEDING') {
+    } else if (
+      ev.kind === 'OVERFEEDING' ||
+      (isFaultStart && ev.action === 'OVERFEEDING')
+    ) {
       latestOverfeedEvent = ev;
     }
   }
@@ -102,7 +120,11 @@ export function TankSchematicCard({
             <span className="ras-fade-in flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
               <span className="whitespace-nowrap">{density}</span>
               <span aria-hidden={true}>·</span>
-              <span className="whitespace-nowrap">Trato contínuo</span>
+              <span className="whitespace-nowrap">
+                {feedMealsPerDay && feedMealsPerDay > 0
+                  ? `Trato ${feedMealsPerDay}×/dia`
+                  : 'Trato contínuo'}
+              </span>
               <span aria-hidden={true}>·</span>
               <span className="whitespace-nowrap">
                 {tank

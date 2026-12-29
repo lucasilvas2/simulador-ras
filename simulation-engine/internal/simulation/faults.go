@@ -1,6 +1,8 @@
 package simulation
 
-import "math"
+import (
+	"math"
+)
 
 type ScheduledFaultInput struct {
 	FaultEventID    string
@@ -71,12 +73,16 @@ func (ft *FaultTracker) endExpiredFaults(minute int, state SimulationState) (Sim
 		tf.status = faultStatusEnded
 		state = revertFaultEffect(tf, state)
 
-		id := tf.input.FaultEventID
+		var targetID *string
+		if tf.input.FaultEventID != "" {
+			id := tf.input.FaultEventID
+			targetID = &id
+		}
 		events = append(events, EventAppliedData{
 			SimulateMinutes: minute,
 			Kind:            "FAULT_ENDED",
 			Action:          tf.input.Type,
-			TargetEventID:   &id,
+			TargetEventID:   targetID,
 			Status:          "APPLIED",
 		})
 	}
@@ -178,6 +184,22 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 		newState, errMsg := applyInjectIntervention(state, cmd)
 		if errMsg != "" {
 			return state, rejectEvent(ev, errMsg)
+		}
+		ev.Kind = "FAULT_STARTED"
+		ev.Action = cmd.EventType
+		ev.Details = cmd.Params
+
+		if dur, ok := floatParam(cmd.Params, "durationMinutes"); ok && dur > 0 {
+			ft.faults = append(ft.faults, &trackedFault{
+				input: ScheduledFaultInput{
+					Type:            cmd.EventType,
+					StartMinute:     minute,
+					DurationMinutes: int(math.Round(dur)),
+					Params:          cmd.Params,
+				},
+				status:    faultStatusActive,
+				prevTempC: state.TempC,
+			})
 		}
 		return newState, ev
 

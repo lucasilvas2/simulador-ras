@@ -2,6 +2,7 @@ package simulation
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -320,4 +321,456 @@ func TestRunner_BatchingAlertsAndSummaryOrder(t *testing.T) {
 	if result.FinalFcr < 0 {
 		t.Fatalf("expected non-negative FinalFcr, got %v", result.FinalFcr)
 	}
+}
+
+func TestRunnerEmitsMealFeedAppliedEvent(t *testing.T) {
+	sink := &fakeEventSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	Run(ctx, RunInput{
+		RunID:                    "run-meal-feed-event",
+		FishCount:                1000,
+		AvgWeightGrams:           500,
+		TankVolumeM3:             10,
+		TotalSystemVolumeM3:      13.33,
+		AerationCapacity:         1.0,
+		RecirculationFlowM3h:     13.33,
+		FreshWaterFlowM3h:        0.1889,
+		WaterTempCelsius:         28.0,
+		PH:                       7.2,
+		AlkalinityMgLCaCO3:       90.0,
+		DailyFeedRatePercent:     3.0,
+		MealMinutesOfDay:         []int{5},
+		ProteinPercent:           28.0,
+		DurationSimulatedMinutes: 10,
+		SpeedMultiplier:          1_000_000,
+		Sink:                     sink,
+	})
+
+	var found *EventAppliedData
+	for i := range sink.eventsApplied {
+		ev := &sink.eventsApplied[i]
+		if ev.Kind == "MEAL_FEED" {
+			found = ev
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected MEAL_FEED event to be emitted, got %+v", sink.eventsApplied)
+	}
+	if found.Action != "SCHEDULED_MEAL" || found.Status != "APPLIED" || found.SimulateMinutes != 5 {
+		t.Fatalf("unexpected MEAL_FEED metadata: %+v", *found)
+	}
+	if found.TargetEventID != nil || found.Reason != nil {
+		t.Fatalf("expected TargetEventID == nil and Reason == nil for APPLIED meal, got target=%v reason=%v", found.TargetEventID, found.Reason)
+	}
+	if found.Details == nil {
+		t.Fatal("expected MEAL_FEED Details to be non-nil")
+	}
+	if mod, ok := found.Details["minuteOfDay"].(int); !ok || mod != 5 {
+		t.Fatalf("expected details.minuteOfDay == 5, got %#v", found.Details["minuteOfDay"])
+	}
+	planned, okPlanned := found.Details["plannedFeedKg"].(float64)
+	if !okPlanned || planned <= 0 {
+		t.Fatalf("expected details.plannedFeedKg > 0, got %#v", found.Details["plannedFeedKg"])
+	}
+	if ingested, ok := found.Details["ingestedKg"].(float64); !ok || ingested != planned {
+		t.Fatalf("expected details.ingestedKg == plannedFeedKg (%v), got %#v", planned, found.Details["ingestedKg"])
+	}
+	if uneaten, ok := found.Details["uneatenFeedKg"].(float64); !ok || uneaten != 0 {
+		t.Fatalf("expected details.uneatenFeedKg == 0, got %#v", found.Details["uneatenFeedKg"])
+	}
+	if od, ok := found.Details["odMgL"].(float64); !ok || od < 3.0 {
+		t.Fatalf("expected details.odMgL >= 3.0, got %#v", found.Details["odMgL"])
+	}
+	if skipped, ok := found.Details["hypoxiaSkipped"].(bool); !ok || skipped {
+		t.Fatalf("expected details.hypoxiaSkipped == false, got %#v", found.Details["hypoxiaSkipped"])
+	}
+}
+
+func TestRunnerEmitsMealFeedAppliedWithHypoxia(t *testing.T) {
+	sink := &recordingEventSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	Run(ctx, RunInput{
+		RunID:                    "run-meal-feed-hypoxia",
+		FishCount:                20000,
+		AvgWeightGrams:           500,
+		TankVolumeM3:             10,
+		TotalSystemVolumeM3:      13.33,
+		AerationCapacity:         0.0,
+		RecirculationFlowM3h:     13.33,
+		FreshWaterFlowM3h:        0.0,
+		WaterTempCelsius:         28.0,
+		PH:                       7.2,
+		AlkalinityMgLCaCO3:       90.0,
+		DailyFeedRatePercent:     3.0,
+		MealMinutesOfDay:         []int{5},
+		ProteinPercent:           28.0,
+		DurationSimulatedMinutes: 6,
+		SpeedMultiplier:          1_000_000,
+		ScheduledFaults: []ScheduledFaultInput{
+			{
+				FaultEventID:    "fault-aeration-off-hypoxia",
+				Type:            "AERATION_OFF",
+				StartMinute:     1,
+				DurationMinutes: 10,
+			},
+		},
+		Sink: sink,
+	})
+
+	var odAt5 float64
+	var foundOdAt5 bool
+	for _, b := range sink.batches {
+		for _, p := range b.Points {
+			if p.SimulatedMinute == 5 {
+				odAt5 = p.OdMgL
+				foundOdAt5 = true
+				break
+			}
+		}
+	}
+	if !foundOdAt5 {
+		t.Fatal("expected telemetry point at simulated minute 5")
+	}
+	if odAt5 >= 3.0 {
+		t.Fatalf("expected OdMgL < 3.0 at minute 5 to trigger hypoxia, got %v", odAt5)
+	}
+
+	var found *EventAppliedData
+	for i := range sink.eventsApplied {
+		ev := &sink.eventsApplied[i]
+		if ev.Kind == "MEAL_FEED" && ev.SimulateMinutes == 5 {
+			found = ev
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected MEAL_FEED event at minute 5, got %+v", sink.eventsApplied)
+	}
+	if found.Action != "SCHEDULED_MEAL" || found.Status != "APPLIED" {
+		t.Fatalf("expected MEAL_FEED Action=SCHEDULED_MEAL Status=APPLIED, got %+v", *found)
+	}
+	if od, ok := found.Details["odMgL"].(float64); !ok || od >= 3.0 {
+		t.Fatalf("expected details.odMgL < 3.0, got %#v", found.Details["odMgL"])
+	}
+	if skipped, ok := found.Details["hypoxiaSkipped"].(bool); !ok || !skipped {
+		t.Fatalf("expected details.hypoxiaSkipped == true, got %#v", found.Details["hypoxiaSkipped"])
+	}
+	if ingested, ok := found.Details["ingestedKg"].(float64); !ok || ingested != 0.0 {
+		t.Fatalf("expected details.ingestedKg == 0.0, got %#v", found.Details["ingestedKg"])
+	}
+	planned, okPlanned := found.Details["plannedFeedKg"].(float64)
+	if !okPlanned || planned <= 0 {
+		t.Fatalf("expected details.plannedFeedKg > 0, got %#v", found.Details["plannedFeedKg"])
+	}
+	uneaten, okUneaten := found.Details["uneatenFeedKg"].(float64)
+	if !okUneaten || uneaten != planned {
+		t.Fatalf("expected details.uneatenFeedKg == plannedFeedKg (%v), got %#v", planned, found.Details["uneatenFeedKg"])
+	}
+}
+
+type recordingEventSink struct {
+	mu            sync.Mutex
+	eventsApplied []EventAppliedData
+	batches       []TelemetryBatchData
+	onEvent       func(EventAppliedData)
+}
+
+func (s *recordingEventSink) PublishEventApplied(_ context.Context, data EventAppliedData) error {
+	s.mu.Lock()
+	s.eventsApplied = append(s.eventsApplied, data)
+	cb := s.onEvent
+	s.mu.Unlock()
+	if cb != nil {
+		cb(data)
+	}
+	return nil
+}
+
+func (s *recordingEventSink) PublishTelemetryBatch(_ context.Context, batch TelemetryBatchData) error {
+	s.mu.Lock()
+	s.batches = append(s.batches, batch)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *recordingEventSink) PublishAlert(_ context.Context, _ AlertData) error {
+	return nil
+}
+
+func (s *recordingEventSink) PublishRunCompleted(_ context.Context, _ RunResult) error {
+	return nil
+}
+
+func TestCancelNextMealIntervention(t *testing.T) {
+	newInput := func(runID string, mealMinutes []int, duration int, speed int, sink EventSink) RunInput {
+		return RunInput{
+			RunID:                    runID,
+			FishCount:                1000,
+			AvgWeightGrams:           500,
+			TankVolumeM3:             10,
+			TotalSystemVolumeM3:      13.33,
+			AerationCapacity:         1.0,
+			RecirculationFlowM3h:     13.33,
+			FreshWaterFlowM3h:        0.1889,
+			WaterTempCelsius:         28.0,
+			PH:                       7.2,
+			AlkalinityMgLCaCO3:       90.0,
+			DailyFeedRatePercent:     3.0,
+			MealMinutesOfDay:         mealMinutes,
+			ProteinPercent:           28.0,
+			DurationSimulatedMinutes: duration,
+			SpeedMultiplier:          speed,
+			Sink:                     sink,
+		}
+	}
+
+	t.Run("happy path cancels only the next meal", func(t *testing.T) {
+		sink := &recordingEventSink{}
+		mgr := NewRunManager()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		if err := mgr.Start(ctx, newInput("run-cancel-meal-ok", []int{5, 10}, 12, 1, sink)); err != nil {
+			t.Fatalf("start failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-ok", RunCommand{Kind: "CONTROL", Action: "PAUSE"}); err != nil {
+			t.Fatalf("pause failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-ok", RunCommand{
+			Kind:      "INTERVENE",
+			Action:    "CANCEL_NEXT_MEAL",
+			EventType: "MEAL_FEED",
+		}); err != nil {
+			t.Fatalf("expected CANCEL_NEXT_MEAL to succeed, got: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-ok", RunCommand{Kind: "CONTROL", Action: "SET_SPEED", SpeedMultiplier: 1_000_000}); err != nil {
+			t.Fatalf("set_speed failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-ok", RunCommand{Kind: "CONTROL", Action: "RESUME"}); err != nil {
+			t.Fatalf("resume failed: %v", err)
+		}
+		mgr.Wait()
+
+		var interventionEv *EventAppliedData
+		var mealAt5, mealAt10 *EventAppliedData
+		for i := range sink.eventsApplied {
+			ev := &sink.eventsApplied[i]
+			if ev.Kind == "INTERVENTION" && ev.Action == "CANCEL_NEXT_MEAL" {
+				interventionEv = ev
+			}
+			if ev.Kind == "MEAL_FEED" && ev.SimulateMinutes == 5 {
+				mealAt5 = ev
+			}
+			if ev.Kind == "MEAL_FEED" && ev.SimulateMinutes == 10 {
+				mealAt10 = ev
+			}
+		}
+
+		if interventionEv == nil {
+			t.Fatalf("expected INTERVENTION CANCEL_NEXT_MEAL event, got %+v", sink.eventsApplied)
+		}
+		if interventionEv.Status != "APPLIED" {
+			t.Fatalf("expected INTERVENTION Status=APPLIED, got %s", interventionEv.Status)
+		}
+		if nextMin, ok := interventionEv.Details["nextMealSimulatedMinute"].(int); !ok || nextMin != 5 {
+			t.Fatalf("expected nextMealSimulatedMinute==5, got %#v", interventionEv.Details["nextMealSimulatedMinute"])
+		}
+		if nextMod, ok := interventionEv.Details["nextMealMinuteOfDay"].(int); !ok || nextMod != 5 {
+			t.Fatalf("expected nextMealMinuteOfDay==5, got %#v", interventionEv.Details["nextMealMinuteOfDay"])
+		}
+
+		if mealAt5 == nil {
+			t.Fatalf("expected MEAL_FEED event at minute 5, got %+v", sink.eventsApplied)
+		}
+		if mealAt5.Action != "SCHEDULED_MEAL" || mealAt5.Status != "CANCELLED" {
+			t.Fatalf("expected minute 5 MEAL_FEED Action=SCHEDULED_MEAL Status=CANCELLED, got %+v", *mealAt5)
+		}
+		if mealAt5.Reason == nil || *mealAt5.Reason != "CANCELLED_BY_INTERVENTION" {
+			t.Fatalf("expected minute 5 Reason=CANCELLED_BY_INTERVENTION, got %v", mealAt5.Reason)
+		}
+		if mod, ok := mealAt5.Details["minuteOfDay"].(int); !ok || mod != 5 {
+			t.Fatalf("expected minute 5 Details[minuteOfDay]==5, got %#v", mealAt5.Details["minuteOfDay"])
+		}
+		if planned, ok := mealAt5.Details["plannedFeedKg"].(float64); !ok || planned <= 0 {
+			t.Fatalf("expected minute 5 Details[plannedFeedKg]>0, got %#v", mealAt5.Details["plannedFeedKg"])
+		}
+
+		// Verify no feed was added to CumulativeFeedKg at minute 5
+		var cumFeedAt5, cumFeedAt10 float64
+		for _, b := range sink.batches {
+			for _, p := range b.Points {
+				if p.SimulatedMinute == 5 {
+					cumFeedAt5 = p.CumulativeFeedKg
+				}
+				if p.SimulatedMinute == 10 {
+					cumFeedAt10 = p.CumulativeFeedKg
+				}
+			}
+		}
+		if cumFeedAt5 != 0 {
+			t.Fatalf("expected CumulativeFeedKg == 0 at minute 5 when meal is cancelled, got %v", cumFeedAt5)
+		}
+		if cumFeedAt10 <= 0 {
+			t.Fatalf("expected CumulativeFeedKg > 0 at minute 10 when meal is applied, got %v", cumFeedAt10)
+		}
+
+		if mealAt10 == nil {
+			t.Fatalf("expected MEAL_FEED event at minute 10, got %+v", sink.eventsApplied)
+		}
+		if mealAt10.Action != "SCHEDULED_MEAL" || mealAt10.Status != "APPLIED" {
+			t.Fatalf("expected minute 10 MEAL_FEED Action=SCHEDULED_MEAL Status=APPLIED, got %+v", *mealAt10)
+		}
+	})
+
+	t.Run("duplicate cancel is rejected", func(t *testing.T) {
+		sink := &recordingEventSink{}
+		mgr := NewRunManager()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		if err := mgr.Start(ctx, newInput("run-cancel-meal-dup", []int{5, 10}, 12, 1, sink)); err != nil {
+			t.Fatalf("start failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-dup", RunCommand{Kind: "CONTROL", Action: "PAUSE"}); err != nil {
+			t.Fatalf("pause failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-dup", RunCommand{
+			Kind:      "INTERVENE",
+			Action:    "CANCEL_NEXT_MEAL",
+			EventType: "MEAL_FEED",
+		}); err != nil {
+			t.Fatalf("first CANCEL_NEXT_MEAL failed: %v", err)
+		}
+		err := mgr.Dispatch(ctx, "run-cancel-meal-dup", RunCommand{
+			Kind:      "INTERVENE",
+			Action:    "CANCEL_NEXT_MEAL",
+			EventType: "MEAL_FEED",
+		})
+		if err == nil {
+			t.Fatal("expected second CANCEL_NEXT_MEAL to return an error")
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-dup", RunCommand{Kind: "CONTROL", Action: "STOP"}); err != nil {
+			t.Fatalf("stop failed: %v", err)
+		}
+		mgr.Wait()
+
+		var rejected *EventAppliedData
+		for i := range sink.eventsApplied {
+			ev := &sink.eventsApplied[i]
+			if ev.Kind == "INTERVENTION" && ev.Action == "CANCEL_NEXT_MEAL" && ev.Status == "REJECTED" {
+				rejected = ev
+				break
+			}
+		}
+		if rejected == nil {
+			t.Fatalf("expected REJECTED INTERVENTION event, got %+v", sink.eventsApplied)
+		}
+		if rejected.Reason == nil || *rejected.Reason != "NEXT_MEAL_ALREADY_CANCELLED" {
+			t.Fatalf("expected Reason=NEXT_MEAL_ALREADY_CANCELLED, got %v", rejected.Reason)
+		}
+	})
+
+	t.Run("no upcoming meal before end is rejected", func(t *testing.T) {
+		meal2Ch := make(chan struct{}, 1)
+		sink := &recordingEventSink{
+			onEvent: func(ev EventAppliedData) {
+				if ev.Kind == "MEAL_FEED" && ev.SimulateMinutes == 2 {
+					select {
+					case meal2Ch <- struct{}{}:
+					default:
+					}
+				}
+			},
+		}
+		mgr := NewRunManager()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		if err := mgr.Start(ctx, newInput("run-cancel-meal-none", []int{2}, 100, 20, sink)); err != nil {
+			t.Fatalf("start failed: %v", err)
+		}
+
+		select {
+		case <-meal2Ch:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for meal at minute 2")
+		}
+
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-none", RunCommand{Kind: "CONTROL", Action: "PAUSE"}); err != nil {
+			t.Fatalf("pause failed: %v", err)
+		}
+		err := mgr.Dispatch(ctx, "run-cancel-meal-none", RunCommand{
+			Kind:      "INTERVENE",
+			Action:    "CANCEL_NEXT_MEAL",
+			EventType: "MEAL_FEED",
+		})
+		if err == nil {
+			t.Fatal("expected CANCEL_NEXT_MEAL after last meal to return an error")
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-none", RunCommand{Kind: "CONTROL", Action: "RESUME"}); err != nil {
+			t.Fatalf("resume failed: %v", err)
+		}
+		mgr.Wait()
+
+		var rejected *EventAppliedData
+		for i := range sink.eventsApplied {
+			ev := &sink.eventsApplied[i]
+			if ev.Kind == "INTERVENTION" && ev.Action == "CANCEL_NEXT_MEAL" && ev.Status == "REJECTED" {
+				rejected = ev
+				break
+			}
+		}
+		if rejected == nil {
+			t.Fatalf("expected REJECTED INTERVENTION event, got %+v", sink.eventsApplied)
+		}
+		if rejected.Reason == nil || *rejected.Reason != "NO_UPCOMING_MEAL_BEFORE_END" {
+			t.Fatalf("expected Reason=NO_UPCOMING_MEAL_BEFORE_END, got %v", rejected.Reason)
+		}
+	})
+
+	t.Run("invalid eventType is rejected", func(t *testing.T) {
+		sink := &recordingEventSink{}
+		mgr := NewRunManager()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		if err := mgr.Start(ctx, newInput("run-cancel-meal-invalid-type", []int{5, 10}, 12, 1, sink)); err != nil {
+			t.Fatalf("start failed: %v", err)
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-invalid-type", RunCommand{Kind: "CONTROL", Action: "PAUSE"}); err != nil {
+			t.Fatalf("pause failed: %v", err)
+		}
+		err := mgr.Dispatch(ctx, "run-cancel-meal-invalid-type", RunCommand{
+			Kind:      "INTERVENE",
+			Action:    "CANCEL_NEXT_MEAL",
+			EventType: "AERATION_OFF",
+		})
+		if err == nil {
+			t.Fatal("expected CANCEL_NEXT_MEAL with invalid eventType to return an error")
+		}
+		if err := mgr.Dispatch(ctx, "run-cancel-meal-invalid-type", RunCommand{Kind: "CONTROL", Action: "STOP"}); err != nil {
+			t.Fatalf("stop failed: %v", err)
+		}
+		mgr.Wait()
+
+		var rejected *EventAppliedData
+		for i := range sink.eventsApplied {
+			ev := &sink.eventsApplied[i]
+			if ev.Kind == "INTERVENTION" && ev.Action == "CANCEL_NEXT_MEAL" && ev.Status == "REJECTED" {
+				rejected = ev
+				break
+			}
+		}
+		if rejected == nil {
+			t.Fatalf("expected REJECTED INTERVENTION event, got %+v", sink.eventsApplied)
+		}
+		if rejected.Reason == nil || *rejected.Reason != "invalid eventType for CANCEL_NEXT_MEAL" {
+			t.Fatalf("expected Reason=%q, got %v", "invalid eventType for CANCEL_NEXT_MEAL", rejected.Reason)
+		}
+	})
 }

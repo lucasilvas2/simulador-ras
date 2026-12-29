@@ -142,7 +142,45 @@ Escopo: Modelagem biológica, zootécnica e hidráulica para simulação de cult
 
 ---
 
-### 2.5. Grau de Recirculação e Taxa de Renovação de Água (Turnover)
+### 2.5. Dinâmica Discreta de Tratos e Resposta Pós-Prandial (Motor em Ticks)
+
+Para a simulação dinâmica minuto a minuto (`Δt = 1 min`), o motor biológico em `simulation-engine` substitui a diluição contínua `R_dia / 1440` por pulsos discretos de trato acoplados a um modelo compartimental em 2 estágios (veja também [ADR-003](../adrs/ADR-003-trato-alimentar-discreto-e-efeito-pos-prandial.md)). Os coeficientes cinéticos e de partição abaixo são `[assumir parâmetro configurável no simulador]`.
+
+#### Agendamento de Tratos (`ResolveMealMinutes`)
+- **Referência temporal:** `simulatedMinute = 0` corresponde às `00h00` do primeiro dia, com minuto do dia dado por `minuteOfDay = ((simulatedMinute % 1440) + 1440) % 1440` (`0..1439`).
+- **Agenda padrão diurna:** quando `MealMinutesOfDay` não possui minutos válidos, os `feedMealsPerDay` tratos diários (mínimo `1`) são distribuídos na janela diurna `420..1140` (`07h00–19h00`):
+  - `feedMealsPerDay == 1`: `[720]` (`12h00`, centro da janela).
+  - `feedMealsPerDay > 1`: espaçamento uniforme inclusivo entre `420` e `1140` (`420 + i * (1140 - 420) / (n - 1)`, ex.: `4x/dia` $\to$ `[420, 660, 900, 1140]`).
+- **Agenda customizada (`MealMinutesOfDay`):** quando `MealMinutesOfDay` contém ao menos um minuto válido em `0..1439`, os valores válidos são ordenados sem duplicatas e prevalecem sobre `feedMealsPerDay` (permitindo horários arbitrários ou noturnos).
+- Em cada minuto agendado, a oferta do pulso é $R_{\text{trato}} = R_{\text{dia}} / |\text{mealMinutes}|$.
+
+#### Regra de Hipóxia no Trato
+- Se `OD < 3,0 mg/L` no instante do trato, os peixes não ingerem o alimento: $R_{\text{trato}}$ é transferido integralmente como sobra imediata para `UneatenFeedKg`, sem entrada em `GutFeedKg` e sem ganho de peso (`odFactor = 0,0`).
+- Se `OD >= 3,0 mg/L`, $R_{\text{trato}}$ ingressa em `GutFeedKg`.
+
+#### Partição Basal / Pós-Prandial e Modelo Compartimental em 2 Estágios
+- **Partição basal/pós-prandial:**
+  - `BasalO2Fraction = 0,30` ($30\%$ do consumo de $\text{O}_2$ dos peixes contínuo em $R_{\text{dia}}/1440$; $70\%$ modulado pelo pool pós-prandial).
+  - `BasalTANFraction = 0,15` ($15\%$ da produção de TAN contínua em $R_{\text{dia}}/1440$; $85\%$ modulada pelo pool pós-prandial).
+- **Modulação térmica $Q_{10}$ centrada em $28\,^\circ\text{C}$:**
+  $$f_{\text{temp}}(T) = \min\!\left(1{,}5,\ \max\!\left(0{,}3,\ 2{,}0^{(T - 28)/10}\right)\right)$$
+- **Taxas de referência a $28\,^\circ\text{C}$ e taxas efetivas do tick:**
+  - Esvaziamento gástrico: $k_1 = 0{,}0085\text{ min}^{-1}$ (`GutEmptyingRatePerMin`), $k_{1,\text{eff}} = k_1 \cdot f_{\text{temp}}(T)$.
+  - Assimilação energética / SDA ($\text{O}_2$): $k_{2,\text{O2}} = 0{,}0045\text{ min}^{-1}$ (`SdaAssimilationRatePerMin`), $k_{2,\text{O2,eff}} = k_{2,\text{O2}} \cdot f_{\text{temp}}(T)$.
+  - Desaminação / excreção de TAN: $k_{2,\text{TAN}} = 0{,}0025\text{ min}^{-1}$ (`TanExcretionRatePerMin`), $k_{2,\text{TAN,eff}} = k_{2,\text{TAN}} \cdot f_{\text{temp}}(T)$.
+- **Discretização exponencial exata por minuto ($\Delta t = 1\text{ min}$):**
+  1. Esvaziamento de `GutFeedKg`:
+     $$\Delta M_{\text{gut}} = \text{GutFeedKg} \cdot \left(1 - e^{-k_{1,\text{eff}}}\right), \qquad \text{GutFeedKg} \leftarrow \text{GutFeedKg} - \Delta M_{\text{gut}}$$
+  2. Alimentação dos pools paralelos (`SdaPoolKg` e `TanPoolKg` representam visões paralelas da mesma ração digerida, **sem dividir $\Delta M_{\text{gut}}$ ao meio**):
+     $$\text{SdaPoolKg} \leftarrow \text{SdaPoolKg} + \Delta M_{\text{gut}}, \qquad \text{TanPoolKg} \leftarrow \text{TanPoolKg} + \Delta M_{\text{gut}}$$
+  3. Processamento pós-prandial no tick:
+     $$\Delta M_{\text{SDA}} = \text{SdaPoolKg} \cdot \left(1 - e^{-k_{2,\text{O2,eff}}}\right), \qquad \text{SdaPoolKg} \leftarrow \text{SdaPoolKg} - \Delta M_{\text{SDA}}$$
+     $$\Delta M_{\text{TAN}} = \text{TanPoolKg} \cdot \left(1 - e^{-k_{2,\text{TAN,eff}}}\right), \qquad \text{TanPoolKg} \leftarrow \text{TanPoolKg} - \Delta M_{\text{TAN}}$$
+- **Acoplamento no tick:** $\Delta M_{\text{SDA}}$ dirige a parcela pós-prandial de $O_{2,\text{peixes}}$ e o incremento de peso médio ($\Delta M_{\text{SDA}} / R_{\text{dia}}$ ponderado por temperatura e OD), enquanto $\Delta M_{\text{TAN}}$ dirige a parcela pós-prandial da excreção de TAN no mesmo tick.
+
+---
+
+### 2.6. Grau de Recirculação e Taxa de Renovação de Água (Turnover)
 
 #### Definição de variáveis
 - $Q_{\text{recirc}}$: vazão de recirculação interna do sistema (`m³/h`).

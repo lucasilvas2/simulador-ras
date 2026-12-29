@@ -1,8 +1,8 @@
 # ADR-003: Trato Alimentar Discreto e Resposta Metabólica Pós-Prandial
 
-- **Status:** Proposto (melhoria futura de domínio e motor)
+- **Status:** Implementado (motor biológico no `simulation-engine`, contratos `MEAL_FEED`/`CANCEL_NEXT_MEAL` no `core-api` e visualização na `Tela 2`)
 - **Data:** 2026-12-29
-- **Contexto relacionado:** [ADR-001](ADR-001-streaming-ao-vivo-e-intervencao.md), [biological-formulas.md](../domain/biological-formulas.md), [biology.go](../../simulation-engine/internal/simulation/biology.go) e [Design Spec do Motor Biológico](../superpowers/specs/2026-12-29-trato-alimentar-discreto-motor-design.md)
+- **Contexto relacionado:** [ADR-001](ADR-001-streaming-ao-vivo-e-intervencao.md), [biological-formulas.md](../domain/biological-formulas.md), [biology.go](../../simulation-engine/internal/simulation/biology.go), [Design Spec do Motor Biológico](../superpowers/specs/2026-12-29-trato-alimentar-discreto-motor-design.md), [Spec de Contratos e Mensageria](../superpowers/specs/2026-12-29-trato-alimentar-contratos-mensageria-design.md) e [Spec da Tela 2](../superpowers/specs/2026-12-29-trato-alimentar-tela2-design.md)
 
 ---
 
@@ -38,22 +38,22 @@ Com base na literatura de engenharia de RAS e fisiologia pós-prandial de tiláp
 
 ---
 
-## 3. Decisão Proposta
+## 3. Decisão Implementada
 
-Evoluir o modelo biológico e os contratos em uma etapa futura dedicada para:
-
-1. **Agendamento Discreto de Tratos (`MEAL_FEED`):**
-   - Distribuir `feedMealsPerDay` em horários explícitos ao longo do ciclo diário (com possibilidade futura de horário configurável ou distribuição padrão em janela diurna).
-   - Emitir eventos de ciclo de vida na linha do tempo (`SCHEDULED` → `APPLIED` no minuto do trato, ou `CANCELLED` antes do disparo).
+1. **Agendamento Discreto de Tratos (`MEAL_FEED`) e Contratos:**
+   - `BatchConfig.mealMinutesOfDay` (opcional) permite definir horários explícitos; quando omitido, `ResolveMealMinutes` no `simulation-engine` distribui `feedMealsPerDay` na janela diurna padrão `07:00–19:00`.
+   - Eventos `MEAL_FEED` são publicados em `simulation.event.applied` no minuto do disparo (`status: "APPLIED"` com `hypoxiaSkipped`, `ingestedKg`, `uneatenFeedKg`, ou `status: "CANCELLED"` quando suprimido pela intervenção `CANCEL_NEXT_MEAL`). Eventos futuros não são publicados no broker; a agenda futura é derivada no front-end a partir de `config.batch`.
 
 2. **Curva Pós-Prandial de SDA e Excreção de TAN:**
-   - Substituir a diluição uniforme `1/1440` por um pulso de ração ofertada no minuto do trato + curva de assimilação/digestão (ex.: função gama ou decaimento exponencial parametrizado por temperatura) que module:
+   - Substituída a diluição uniforme `1/1440` por pulso discreto no minuto do trato + modelo compartimental de digestão/assimilação parametrizado por temperatura (`biology.go`), modulando:
      - Pico de demanda de OD entre **2–4h** pós-trato;
      - Pico de produção de TAN entre **3–6h** pós-trato;
-     - Sobra imediata (`UneatenFeedKg`) caso o tanque esteja em hipóxia (`OD < 3,0 mg/L`) no instante do trato.
+     - Sobra imediata (`UneatenFeedKg`) quando `OD < 3,0 mg/L` no instante do trato (`hypoxiaSkipped: true`).
 
-3. **Visibilidade na Interface (`Tela 2`):**
-   - Exibir os próximos tratos programados na linha do tempo da simulação ao lado das falhas agendadas, deixando explícito quando um trato foi aplicado e o período de efeito pós-prandial esperado.
+3. **Visibilidade na Interface (`Tela 2 · V2-A`):**
+   - `ActionTimelineCard` exibe tratos junto a `scheduledFaults` com filtro rápido (`Todos | Falhas | Tratos`), colapsando tratos futuros para mostrar apenas o próximo trato acionável (`Cancelar` → `CANCEL_NEXT_MEAL`) e destacando `hypoxiaSkipped` em `WARNING`.
+   - `TankSchematicCard` exibe o regime `Trato N×/dia` no esquema do tanque.
+   - `TelemetryCharts` marca cada trato aplicado com linha vertical pontual (`🍽️ HHhMM` / âmbar em hipóxia), sem faixa sombreada pós-prandial para não competir com `faultWindows`, com compactação adaptativa por densidade (`🍽️`) e barra única de zoom/pan sincronizado para execuções longas.
 
 ---
 
@@ -61,5 +61,5 @@ Evoluir o modelo biológico e os contratos em uma etapa futura dedicada para:
 
 - **Prós:** Aumenta drasticamente a fidelidade didática e operacional do simulador (mostra por que dividir o trato em mais vezes protege o OD e o biofiltro), e dá sentido real ao campo `feedMealsPerDay`.
 - **Contras / Atenções:**
-  - Altera os valores absolutos de curvas em cenários de referência; exigirá atualização dos testes de regressão biológica em `simulation-engine` e revisão dos *presets* existentes.
-  - Deve ser implementado como iniciativa separada do redesign atual da `Tela 2` (que foca inicialmente em `scheduledFaults` e intervenções imediatas).
+  - Altera os valores absolutos de curvas em cenários de referência; os testes de regressão biológica em `simulation-engine` foram atualizados para o novo comportamento.
+  - Optou-se por marcadores pontuais nos gráficos (em vez de faixas sombreadas pós-prandiais) para preservar contraste com `faultWindows` e legibilidade em simulações de múltiplos dias.
