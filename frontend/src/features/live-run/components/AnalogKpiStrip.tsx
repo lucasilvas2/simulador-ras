@@ -114,11 +114,11 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
           </div>
           <p className="font-mono text-xl font-bold text-text-primary">
             {latestPoint ? (
-              item.value
+              <span className="ras-fade-in inline-block">{item.value}</span>
             ) : (
               <span
                 aria-hidden={true}
-                className="inline-block h-7 w-24 animate-pulse rounded bg-bg-subtle align-middle"
+                className="ras-skeleton inline-block h-7 w-24 rounded align-middle"
               />
             )}
           </p>
@@ -130,7 +130,7 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
             aria-valuemax={100}
             className={cn(
               'h-1.5 w-full overflow-hidden rounded-full bg-bg-subtle',
-              !latestPoint && 'animate-pulse'
+              !latestPoint && 'ras-skeleton'
             )}
           >
             <div

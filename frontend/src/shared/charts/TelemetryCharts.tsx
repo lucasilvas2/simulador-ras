@@ -97,7 +97,7 @@ export function TelemetryCharts({
                 </span>
               </div>
               <div
-                className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} w-full animate-pulse rounded-lg bg-bg-subtle`}
+                className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton w-full rounded-lg`}
               />
             </Card>
           )
@@ -121,7 +121,7 @@ export function TelemetryCharts({
   const showAmmonia = visibleCharts.includes('ammonia');
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+    <div className={compact ? 'ras-fade-in space-y-3' : 'ras-fade-in space-y-4'}>
       {showOd && (
         <Card className={compact ? 'flex flex-col space-y-2 lg:h-[296px]' : 'space-y-3'}>
           <div className="flex flex-wrap items-center justify-between gap-2">

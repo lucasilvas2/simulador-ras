@@ -88,18 +88,18 @@ export function TankSchematicCard({
           <span className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-primary">
             <Fish className="h-3.5 w-3.5 text-brand-primary" aria-hidden={true} />
             {latestPoint ? (
-              <span>
+              <span className="ras-fade-in">
                 {latestPoint.livingFishCount.toLocaleString('pt-BR')} px
               </span>
             ) : (
-              <span className="inline-block h-3.5 w-12 animate-pulse rounded bg-bg-subtle" />
+              <span className="ras-skeleton inline-block h-3.5 w-12 rounded" />
             )}
           </span>
         </div>
 
         <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-1 text-center font-mono text-[11px] text-text-primary">
           {latestPoint ? (
-            <>
+            <span className="ras-fade-in flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
               <span className="whitespace-nowrap">{density}</span>
               <span aria-hidden={true}>·</span>
               <span className="whitespace-nowrap">Trato contínuo</span>
@@ -109,9 +109,9 @@ export function TankSchematicCard({
                   ? `${tank.recirculationFlowM3h.toFixed(1).replace('.', ',')} m³/h`
                   : '—'}
               </span>
-            </>
+            </span>
           ) : (
-            <span className="inline-block h-3.5 w-48 animate-pulse rounded bg-sky-200/70" />
+            <span className="ras-skeleton inline-block h-3.5 w-48 rounded opacity-70" />
           )}
         </p>
 
@@ -126,9 +126,11 @@ export function TankSchematicCard({
           >
             <Flame className="h-3.5 w-3.5" aria-hidden={true} />
             {latestPoint ? (
-              <span>{latestPoint.tempC.toFixed(1).replace('.', ',')} °C</span>
+              <span className="ras-fade-in">
+                {latestPoint.tempC.toFixed(1).replace('.', ',')} °C
+              </span>
             ) : (
-              <span className="inline-block h-3.5 w-10 animate-pulse rounded bg-bg-subtle" />
+              <span className="ras-skeleton inline-block h-3.5 w-10 rounded" />
             )}
             {tempRecent && latestTempEvent && (
               <span className="inline-flex items-center gap-0.5 font-semibold">
