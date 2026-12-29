@@ -464,3 +464,50 @@ func TestNextScheduledMealAndSuppressMeal(t *testing.T) {
 		t.Fatalf("expected CumulativeFeedKg == 0 when meal suppressed, got %v", nextState.CumulativeFeedKg)
 	}
 }
+
+func TestNewInitialState_SetsTargetTempC(t *testing.T) {
+	state := NewInitialState(RunInput{
+		TankVolumeM3:     10.0,
+		WaterTempCelsius: 29.5,
+		FishCount:        100,
+		AvgWeightGrams:   50,
+	})
+	if state.TempC != 29.5 || state.TargetTempC != 29.5 {
+		t.Fatalf("expected TempC and TargetTempC = 29.5, got TempC=%v TargetTempC=%v", state.TempC, state.TargetTempC)
+	}
+}
+
+func TestStepTemperature_GradualCooling10m3(t *testing.T) {
+	input := RunInput{TankVolumeM3: 10.0}
+	state := SimulationState{TempC: 30.0, TargetTempC: 18.0}
+
+	next := stepTemperature(state, input)
+	delta := next.TempC - state.TempC
+
+	// Esperado ~ -0.0083 °C/min no primeiro minuto para 10 m³ (30 -> 18 °C)
+	if delta >= -0.0075 || delta <= -0.0095 {
+		t.Fatalf("expected first-minute delta around -0.0083 °C, got %v (TempC=%v)", delta, next.TempC)
+	}
+	if next.TargetTempC != 18.0 {
+		t.Fatalf("expected TargetTempC to remain 18.0, got %v", next.TargetTempC)
+	}
+
+	// Convergência prolongada sem overshoot
+	cur := state
+	for i := 0; i < 60*72; i++ {
+		cur = stepTemperature(cur, input)
+	}
+	if cur.TempC < 18.0 || cur.TempC > 18.5 {
+		t.Fatalf("expected TempC to converge near 18.0 without overshoot, got %v", cur.TempC)
+	}
+}
+
+func TestStepTemperature_ZeroTargetFallbackDoesNotDrift(t *testing.T) {
+	input := RunInput{TankVolumeM3: 10.0}
+	state := SimulationState{TempC: 27.0} // TargetTempC omitido (0)
+
+	next := stepTemperature(state, input)
+	if next.TempC != 27.0 {
+		t.Fatalf("expected TempC to remain 27.0 when TargetTempC is zero, got %v", next.TempC)
+	}
+}
