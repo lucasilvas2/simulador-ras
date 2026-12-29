@@ -186,9 +186,7 @@ export function TelemetryCharts({
   }));
 
   const maxOd = Math.ceil(Math.max(8, ...chartData.map((p) => p.odMgL + 1)));
-  const minOd = Math.min(...chartData.map((p) => p.odMgL));
-  const odStroke =
-    minOd < 3.0 ? 'var(--status-critical-fg)' : 'var(--brand-primary)';
+  const odStroke = 'var(--brand-primary)';
 
   const showOd = visibleCharts.includes('od');
   const showBiomass = visibleCharts.includes('biomass');

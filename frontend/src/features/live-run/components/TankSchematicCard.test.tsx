@@ -97,4 +97,50 @@ describe('TankSchematicCard', () => {
     expect(screen.getByText('Trato 4×/dia')).toBeInTheDocument();
     expect(screen.queryByText(/Trato contínuo/i)).not.toBeInTheDocument();
   });
+
+  it('shows Aerador: DESLIGADO on FAULT_STARTED/AERATION_OFF and restores LIGADO on FAULT_ENDED', () => {
+    const startedEvent: RunEvent = {
+      id: 'ev-start',
+      eventId: 'ev-start',
+      runId: 'r1',
+      simulatedMinute: 100,
+      kind: 'FAULT_STARTED',
+      action: 'AERATION_OFF',
+      targetEventId: 'inject-AERATION_OFF-100',
+      status: 'APPLIED',
+      reason: null,
+      details: { durationMinutes: 10 },
+      occurredAt: '2026-12-29T12:00:00Z',
+    };
+
+    const { rerender } = render(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[startedEvent]}
+        currentMinute={102}
+      />
+    );
+
+    expect(screen.getByText(/Aerador: DESLIGADO \(01h40\)/i)).toBeInTheDocument();
+
+    const endedEvent: RunEvent = {
+      ...startedEvent,
+      id: 'ev-end',
+      eventId: 'ev-end',
+      simulatedMinute: 110,
+      kind: 'FAULT_ENDED',
+    };
+
+    rerender(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[startedEvent, endedEvent]}
+        currentMinute={112}
+      />
+    );
+
+    expect(screen.getByText(/Aerador: LIGADO/i)).toBeInTheDocument();
+  });
 });

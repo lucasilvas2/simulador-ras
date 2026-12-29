@@ -16,7 +16,13 @@ vi.mock('recharts', () => ({
   YAxis: () => null,
   Tooltip: () => null,
   Legend: () => null,
-  Line: () => null,
+  Line: ({ dataKey, stroke }: { dataKey?: string; stroke?: string }) => (
+    <div
+      data-testid="chart-line"
+      data-key={dataKey ?? ''}
+      data-stroke={stroke ?? ''}
+    />
+  ),
   ReferenceArea: ({ label }: { label?: unknown }) => (
     <div data-testid="reference-area" data-label={String(label ?? '')} />
   ),
@@ -130,5 +136,18 @@ describe('TelemetryCharts', () => {
     expect(lines[1]).toHaveAttribute('data-stroke', 'var(--status-warning-fg)');
     expect(lines[1]).toHaveAttribute('data-dasharray', '4 3');
     expect(lines[1]).toHaveAttribute('data-label', '🍽️ 11h00');
+  });
+
+  it('keeps OD line stroke in var(--brand-primary) instead of red even when odMgL drops below 3.0', () => {
+    render(
+      <TelemetryCharts
+        points={[{ ...pts[0], odMgL: 1.8 }]}
+        visibleCharts={['od']}
+      />
+    );
+
+    const odLine = screen.getByTestId('chart-line');
+    expect(odLine).toHaveAttribute('data-key', 'odMgL');
+    expect(odLine).toHaveAttribute('data-stroke', 'var(--brand-primary)');
   });
 });

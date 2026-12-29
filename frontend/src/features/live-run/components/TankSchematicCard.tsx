@@ -29,13 +29,29 @@ export function TankSchematicCard({
 
   for (const ev of events) {
     if (ev.status !== 'APPLIED') continue;
-    if (ev.kind === 'AERATION_OFF') {
+    const isFaultStart = ev.kind === 'FAULT_STARTED';
+    const isFaultEnd = ev.kind === 'FAULT_ENDED';
+
+    if (
+      ev.kind === 'AERATION_OFF' ||
+      (isFaultStart && ev.action === 'AERATION_OFF')
+    ) {
       aerationOffEvent = ev;
-    } else if (ev.action === 'RESTORE_AERATION' || ev.kind === 'RESTORE_AERATION') {
+    } else if (
+      ev.action === 'RESTORE_AERATION' ||
+      ev.kind === 'RESTORE_AERATION' ||
+      (isFaultEnd && ev.action === 'AERATION_OFF')
+    ) {
       aerationOffEvent = null;
-    } else if (ev.kind === 'TEMP_CHANGE') {
+    } else if (
+      ev.kind === 'TEMP_CHANGE' ||
+      (isFaultStart && ev.action === 'TEMP_CHANGE')
+    ) {
       latestTempEvent = ev;
-    } else if (ev.kind === 'OVERFEEDING') {
+    } else if (
+      ev.kind === 'OVERFEEDING' ||
+      (isFaultStart && ev.action === 'OVERFEEDING')
+    ) {
       latestOverfeedEvent = ev;
     }
   }

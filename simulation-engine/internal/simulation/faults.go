@@ -1,6 +1,9 @@
 package simulation
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 type ScheduledFaultInput struct {
 	FaultEventID    string
@@ -178,6 +181,25 @@ func (ft *FaultTracker) ApplyIntervention(minute int, state SimulationState, cmd
 		newState, errMsg := applyInjectIntervention(state, cmd)
 		if errMsg != "" {
 			return state, rejectEvent(ev, errMsg)
+		}
+		ev.Kind = "FAULT_STARTED"
+		ev.Action = cmd.EventType
+		ev.Details = cmd.Params
+
+		if dur, ok := floatParam(cmd.Params, "durationMinutes"); ok && dur > 0 {
+			injectedID := fmt.Sprintf("inject-%s-%d", cmd.EventType, minute)
+			ft.faults = append(ft.faults, &trackedFault{
+				input: ScheduledFaultInput{
+					FaultEventID:    injectedID,
+					Type:            cmd.EventType,
+					StartMinute:     minute,
+					DurationMinutes: int(math.Round(dur)),
+					Params:          cmd.Params,
+				},
+				status:    faultStatusActive,
+				prevTempC: state.TempC,
+			})
+			ev.TargetEventID = &injectedID
 		}
 		return newState, ev
 

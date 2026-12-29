@@ -57,17 +57,22 @@ function deriveFaultWindows(
   let openAerationDuration: number | null = null;
 
   for (const ev of events) {
-    if (ev.kind === 'AERATION_OFF' && ev.status === 'APPLIED') {
+    if (ev.status !== 'APPLIED') continue;
+    const isAerationStart =
+      ev.kind === 'AERATION_OFF' ||
+      (ev.kind === 'FAULT_STARTED' && ev.action === 'AERATION_OFF');
+    const isAerationEnd =
+      ev.action === 'RESTORE_AERATION' ||
+      ev.kind === 'RESTORE_AERATION' ||
+      (ev.kind === 'FAULT_ENDED' && ev.action === 'AERATION_OFF');
+
+    if (isAerationStart) {
       openAerationStart = ev.simulatedMinute;
       openAerationDuration =
         typeof ev.details.durationMinutes === 'number'
           ? ev.details.durationMinutes
           : null;
-    } else if (
-      (ev.action === 'RESTORE_AERATION' || ev.kind === 'RESTORE_AERATION') &&
-      ev.status === 'APPLIED' &&
-      openAerationStart !== null
-    ) {
+    } else if (isAerationEnd && openAerationStart !== null) {
       windows.push({
         startMinute: openAerationStart,
         endMinute: Math.max(openAerationStart + 1, ev.simulatedMinute),
