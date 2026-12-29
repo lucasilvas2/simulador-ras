@@ -46,6 +46,39 @@ function formatHourTick(minute: number): string {
   return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
 }
 
+function renderFaultWindows(
+  faultWindows: FaultWindow[],
+  chartPrefix: string,
+  totalSpanMinutes: number
+) {
+  return faultWindows.map((window, idx) => {
+    const isLatest = idx === faultWindows.length - 1;
+    const widthRatio =
+      totalSpanMinutes > 0
+        ? (window.endMinute - window.startMinute) / totalSpanMinutes
+        : 1;
+    const displayLabel =
+      isLatest && widthRatio >= 0.1 ? window.label : '⚡';
+
+    return (
+      <ReferenceArea
+        key={`${chartPrefix}-fault-${window.startMinute}-${window.endMinute}-${idx}`}
+        x1={window.startMinute}
+        x2={window.endMinute}
+        fill="var(--status-warning-bg)"
+        fillOpacity={0.75}
+        label={{
+          value: displayLabel,
+          position: 'insideTop',
+          fill: 'var(--status-warning-fg)',
+          fontSize: 11,
+          fontWeight: 600,
+        }}
+      />
+    );
+  });
+}
+
 function renderEventMarkers(
   eventMarkers: TelemetryEventMarker[],
   chartPrefix: string
@@ -187,6 +220,9 @@ export function TelemetryCharts({
 
   const maxOd = Math.ceil(Math.max(8, ...chartData.map((p) => p.odMgL + 1)));
   const odStroke = 'var(--brand-primary)';
+  const firstMinute = chartData[0]?.simulatedMinute ?? 0;
+  const lastMinute = chartData[chartData.length - 1]?.simulatedMinute ?? 0;
+  const totalSpanMinutes = Math.max(1, lastMinute - firstMinute);
 
   const showOd = visibleCharts.includes('od');
   const showBiomass = visibleCharts.includes('biomass');
@@ -218,22 +254,7 @@ export function TelemetryCharts({
                   fill="var(--status-critical-bg)"
                   fillOpacity={0.75}
                 />
-                {faultWindows.map((window, idx) => (
-                  <ReferenceArea
-                    key={`${window.startMinute}-${window.endMinute}-${idx}`}
-                    x1={window.startMinute}
-                    x2={window.endMinute}
-                    fill="var(--status-warning-bg)"
-                    fillOpacity={0.75}
-                    label={{
-                      value: window.label,
-                      position: 'insideTop',
-                      fill: 'var(--status-warning-fg)',
-                      fontSize: 11,
-                      fontWeight: 600,
-                    }}
-                  />
-                ))}
+                {renderFaultWindows(faultWindows, 'od', totalSpanMinutes)}
                 <ReferenceLine
                   y={5}
                   stroke="var(--status-stable-fg)"
@@ -312,22 +333,7 @@ export function TelemetryCharts({
                   strokeDasharray="3 3"
                 />
                 {renderEventMarkers(eventMarkers, 'bio')}
-                {faultWindows.map((window, idx) => (
-                  <ReferenceArea
-                    key={`bio-${window.startMinute}-${window.endMinute}-${idx}`}
-                    x1={window.startMinute}
-                    x2={window.endMinute}
-                    fill="var(--status-warning-bg)"
-                    fillOpacity={0.75}
-                    label={{
-                      value: window.label,
-                      position: 'insideTop',
-                      fill: 'var(--status-warning-fg)',
-                      fontSize: 11,
-                      fontWeight: 600,
-                    }}
-                  />
-                ))}
+                {renderFaultWindows(faultWindows, 'bio', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}
@@ -404,22 +410,7 @@ export function TelemetryCharts({
                   strokeDasharray="3 3"
                 />
                 {renderEventMarkers(eventMarkers, 'nh3')}
-                {faultWindows.map((window, idx) => (
-                  <ReferenceArea
-                    key={`nh3-${window.startMinute}-${window.endMinute}-${idx}`}
-                    x1={window.startMinute}
-                    x2={window.endMinute}
-                    fill="var(--status-warning-bg)"
-                    fillOpacity={0.75}
-                    label={{
-                      value: window.label,
-                      position: 'insideTop',
-                      fill: 'var(--status-warning-fg)',
-                      fontSize: 11,
-                      fontWeight: 600,
-                    }}
-                  />
-                ))}
+                {renderFaultWindows(faultWindows, 'nh3', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}

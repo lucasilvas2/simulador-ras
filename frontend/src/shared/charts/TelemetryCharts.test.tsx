@@ -23,9 +23,19 @@ vi.mock('recharts', () => ({
       data-stroke={stroke ?? ''}
     />
   ),
-  ReferenceArea: ({ label }: { label?: unknown }) => (
-    <div data-testid="reference-area" data-label={String(label ?? '')} />
-  ),
+  ReferenceArea: ({
+    label,
+  }: {
+    label?: string | { value?: string };
+  }) => {
+    const resolvedLabel =
+      typeof label === 'string'
+        ? label
+        : typeof label === 'object' && label !== null
+          ? (label.value ?? '')
+          : '';
+    return <div data-testid="reference-area" data-label={resolvedLabel} />;
+  },
   ReferenceLine: ({
     x,
     stroke,
@@ -149,5 +159,27 @@ describe('TelemetryCharts', () => {
     const odLine = screen.getByTestId('chart-line');
     expect(odLine).toHaveAttribute('data-key', 'odMgL');
     expect(odLine).toHaveAttribute('data-stroke', 'var(--brand-primary)');
+  });
+
+  it('compacts older faultWindows to ⚡ icon while keeping full label on the latest wide window', () => {
+    const spanPoints: TelemetryPoint[] = [
+      { ...pts[0], simulatedMinute: 0 },
+      { ...pts[0], simulatedMinute: 100 },
+    ];
+    render(
+      <TelemetryCharts
+        points={spanPoints}
+        visibleCharts={['biomass']}
+        faultWindows={[
+          { startMinute: 10, endMinute: 25, label: '⚡ Queda de Energia' },
+          { startMinute: 50, endMinute: 70, label: '⚡ Queda de Energia' },
+        ]}
+      />
+    );
+
+    const areas = screen.getAllByTestId('reference-area');
+    expect(areas).toHaveLength(2);
+    expect(areas[0]).toHaveAttribute('data-label', '⚡');
+    expect(areas[1]).toHaveAttribute('data-label', '⚡ Queda de Energia');
   });
 });
