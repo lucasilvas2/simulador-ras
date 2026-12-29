@@ -154,10 +154,10 @@ export function WelcomePage() {
           </div>
 
           <Link
-            to="/comparar"
+            to="/historico"
             className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-bg-surface px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-subtle"
           >
-            Ver histórico e comparar
+            Ver histórico →
           </Link>
         </Card>
       </div>

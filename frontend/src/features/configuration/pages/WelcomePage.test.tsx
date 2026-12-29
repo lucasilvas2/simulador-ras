@@ -63,5 +63,10 @@ describe('WelcomePage', () => {
         (link) => link.getAttribute('href') === '/metodologia'
       )
     ).toBe(true);
+
+    const historyLink = screen.getByRole('link', {
+      name: /ver histórico/i,
+    });
+    expect(historyLink).toHaveAttribute('href', '/historico');
   });
 });

@@ -5,6 +5,7 @@ import { WizardPage } from '../features/configuration/pages/WizardPage';
 import { LiveRunPage } from '../features/live-run/pages/LiveRunPage';
 import { MethodologyPage } from '../features/methodology/pages/MethodologyPage';
 import { ComparePage } from '../features/results/pages/ComparePage';
+import { HistoryPage } from '../features/results/pages/HistoryPage';
 import { ReportPage } from '../features/results/pages/ReportPage';
 
 export const router = createBrowserRouter([
@@ -35,5 +36,9 @@ export const router = createBrowserRouter([
   {
     path: '/comparar',
     element: <ComparePage />,
+  },
+  {
+    path: '/historico',
+    element: <HistoryPage />,
   },
 ]);
