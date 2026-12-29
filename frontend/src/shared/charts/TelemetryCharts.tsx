@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Legend,
@@ -10,7 +11,15 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import type { TelemetryPoint } from '../api/types';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 
 export interface FaultWindow {
@@ -81,39 +90,42 @@ function renderFaultWindows(
 
 function renderEventMarkers(
   eventMarkers: TelemetryEventMarker[],
-  chartPrefix: string
+  chartPrefix: string,
+  totalSpanMinutes: number
 ) {
+  const mealMarkers = eventMarkers.filter(
+    (m) => m.kind === 'MEAL_FEED' || m.kind === 'MEAL_FEED_HYPOXIA'
+  );
+  const minGap = totalSpanMinutes * 0.12;
+
   return eventMarkers.map((marker, idx) => {
     const key = `${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`;
+    const isMeal =
+      marker.kind === 'MEAL_FEED' || marker.kind === 'MEAL_FEED_HYPOXIA';
 
-    if (marker.kind === 'MEAL_FEED') {
+    if (isMeal) {
+      const isCrowded =
+        mealMarkers.length > 4 ||
+        mealMarkers.some(
+          (other) =>
+            other !== marker && Math.abs(other.minute - marker.minute) < minGap
+        );
+      const displayLabel = isCrowded ? '🍽️' : marker.label;
+      const stroke =
+        marker.kind === 'MEAL_FEED_HYPOXIA'
+          ? 'var(--status-warning-fg)'
+          : '#0284c7';
+
       return (
         <ReferenceLine
           key={key}
           x={marker.minute}
-          stroke="#0284c7"
+          stroke={stroke}
           strokeDasharray="4 3"
           label={{
-            value: marker.label,
+            value: displayLabel,
             position: 'insideTopLeft',
-            fill: '#0284c7',
-            fontSize: 10,
-          }}
-        />
-      );
-    }
-
-    if (marker.kind === 'MEAL_FEED_HYPOXIA') {
-      return (
-        <ReferenceLine
-          key={key}
-          x={marker.minute}
-          stroke="var(--status-warning-fg)"
-          strokeDasharray="4 3"
-          label={{
-            value: marker.label,
-            position: 'insideTopLeft',
-            fill: 'var(--status-warning-fg)',
+            fill: stroke,
             fontSize: 10,
           }}
         />
@@ -140,6 +152,79 @@ export function TelemetryCharts({
   compact = false,
 }: TelemetryChartsProps) {
   const chartHeightClass = compact ? 'h-44' : 'h-56';
+  const [windowRange, setWindowRange] = useState<[number, number] | null>(null);
+
+  const chartData: ChartPoint[] = useMemo(
+    () =>
+      points.map((point) => ({
+        ...point,
+        mortalityPct: Number(Math.max(0, 100 - point.survivalPct).toFixed(2)),
+      })),
+    [points]
+  );
+
+  const totalLen = chartData.length;
+  const startIdx = windowRange
+    ? Math.max(0, Math.min(windowRange[0], Math.max(0, totalLen - 1)))
+    : 0;
+  const endIdx = windowRange
+    ? Math.max(startIdx, Math.min(windowRange[1], Math.max(0, totalLen - 1)))
+    : Math.max(0, totalLen - 1);
+  const isZoomed =
+    windowRange !== null &&
+    totalLen > 0 &&
+    (startIdx > 0 || endIdx < totalLen - 1);
+
+  const visibleData = useMemo(() => {
+    if (chartData.length === 0) return [];
+    const sliced = chartData.slice(startIdx, endIdx + 1);
+    if (sliced.length <= 720) {
+      return sliced;
+    }
+    const step = Math.ceil(sliced.length / 720);
+    const sampled: ChartPoint[] = [];
+    for (let i = 0; i < sliced.length; i += step) {
+      sampled.push(sliced[i]);
+    }
+    const last = sliced[sliced.length - 1];
+    if (sampled[sampled.length - 1] !== last) {
+      sampled.push(last);
+    }
+    return sampled;
+  }, [chartData, startIdx, endIdx]);
+
+  const firstMinute = visibleData[0]?.simulatedMinute ?? 0;
+  const lastMinute = visibleData[visibleData.length - 1]?.simulatedMinute ?? 0;
+  const totalSpanMinutes = Math.max(1, lastMinute - firstMinute);
+
+  const visibleFaultWindows = useMemo(
+    () =>
+      faultWindows
+        .filter((w) => w.endMinute >= firstMinute && w.startMinute <= lastMinute)
+        .map((w) => ({
+          ...w,
+          startMinute: Math.max(firstMinute, w.startMinute),
+          endMinute: Math.min(lastMinute, w.endMinute),
+        })),
+    [faultWindows, firstMinute, lastMinute]
+  );
+
+  const visibleEventMarkers = useMemo(
+    () =>
+      eventMarkers.filter(
+        (m) => m.minute >= firstMinute && m.minute <= lastMinute
+      ),
+    [eventMarkers, firstMinute, lastMinute]
+  );
+
+  const maxOd = useMemo(() => {
+    let maxVal = 7;
+    for (const p of visibleData) {
+      if (p.odMgL > maxVal) maxVal = p.odMgL;
+    }
+    return Math.ceil(maxVal + 1);
+  }, [visibleData]);
+
   if (points.length === 0) {
     return (
       <div
@@ -213,16 +298,48 @@ export function TelemetryCharts({
     );
   }
 
-  const chartData: ChartPoint[] = points.map((point) => ({
-    ...point,
-    mortalityPct: Number(Math.max(0, 100 - point.survivalPct).toFixed(2)),
-  }));
-
-  const maxOd = Math.ceil(Math.max(8, ...chartData.map((p) => p.odMgL + 1)));
   const odStroke = 'var(--brand-primary)';
-  const firstMinute = chartData[0]?.simulatedMinute ?? 0;
-  const lastMinute = chartData[chartData.length - 1]?.simulatedMinute ?? 0;
-  const totalSpanMinutes = Math.max(1, lastMinute - firstMinute);
+
+  const minZoomSpan = Math.min(10, totalLen);
+  const currentSpan = endIdx - startIdx + 1;
+
+  function handleZoomIn() {
+    if (totalLen <= minZoomSpan) return;
+    const nextSpan = Math.max(minZoomSpan, Math.floor(currentSpan * 0.5));
+    const nextStart = Math.max(0, endIdx - nextSpan + 1);
+    setWindowRange([nextStart, endIdx]);
+  }
+
+  function handleZoomOut() {
+    if (!isZoomed) return;
+    const nextSpan = Math.min(totalLen, currentSpan * 2);
+    if (nextSpan >= totalLen) {
+      setWindowRange(null);
+      return;
+    }
+    const center = Math.floor((startIdx + endIdx) / 2);
+    const half = Math.floor(nextSpan / 2);
+    const nextStart = Math.max(0, Math.min(center - half, totalLen - nextSpan));
+    setWindowRange([nextStart, nextStart + nextSpan - 1]);
+  }
+
+  function handlePan(direction: -1 | 1) {
+    if (!isZoomed) return;
+    const step = Math.max(1, Math.floor(currentSpan * 0.25));
+    const nextStart = Math.max(
+      0,
+      Math.min(startIdx + direction * step, totalLen - currentSpan)
+    );
+    setWindowRange([nextStart, nextStart + currentSpan - 1]);
+  }
+
+  function handlePanSlider(nextStart: number) {
+    const clampedStart = Math.max(
+      0,
+      Math.min(nextStart, totalLen - currentSpan)
+    );
+    setWindowRange([clampedStart, clampedStart + currentSpan - 1]);
+  }
 
   const showOd = visibleCharts.includes('od');
   const showBiomass = visibleCharts.includes('biomass');
@@ -230,6 +347,88 @@ export function TelemetryCharts({
 
   return (
     <div className={compact ? 'ras-fade-in space-y-3' : 'ras-fade-in space-y-4'}>
+      {totalLen >= 10 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-default bg-bg-surface px-3 py-1.5 text-xs">
+          <span className="font-mono text-text-secondary">
+            {isZoomed
+              ? `Intervalo: ${formatHourTick(firstMinute)} – ${formatHourTick(lastMinute)}`
+              : `Visão completa (${formatHourTick(firstMinute)} – ${formatHourTick(lastMinute)})`}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isZoomed && (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Mover janela para trás"
+                  disabled={startIdx === 0}
+                  onClick={() => handlePan(-1)}
+                  className="h-7 px-2"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
+                </Button>
+                <input
+                  type="range"
+                  aria-label="Navegar na linha do tempo"
+                  min={0}
+                  max={Math.max(0, totalLen - currentSpan)}
+                  value={startIdx}
+                  onChange={(e) => handlePanSlider(Number(e.target.value))}
+                  className="h-1.5 w-24 cursor-pointer accent-brand-primary sm:w-32"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Mover janela para frente"
+                  disabled={endIdx >= totalLen - 1}
+                  onClick={() => handlePan(1)}
+                  className="h-7 px-2"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden={true} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Diminuir zoom"
+                  onClick={handleZoomOut}
+                  className="h-7 px-2"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" aria-hidden={true} />
+                </Button>
+              </>
+            )}
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-label="Aumentar zoom"
+              disabled={currentSpan <= minZoomSpan}
+              onClick={handleZoomIn}
+              className="h-7 px-2"
+            >
+              <ZoomIn className="h-3.5 w-3.5" aria-hidden={true} />
+            </Button>
+
+            {isZoomed && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setWindowRange(null)}
+                className="h-7 px-2.5 text-xs"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden={true} />
+                <span>Ver tudo</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {showOd && (
         <Card className={compact ? 'flex flex-col space-y-2 lg:h-[296px]' : 'space-y-3'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -242,19 +441,19 @@ export function TelemetryCharts({
           </div>
           <div className={`${chartHeightClass} ${compact ? 'min-h-0 flex-1' : ''} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} syncId={syncId}>
+              <LineChart data={visibleData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(eventMarkers, 'od')}
+                {renderEventMarkers(visibleEventMarkers, 'od', totalSpanMinutes)}
                 <ReferenceArea
                   y1={0}
                   y2={3}
                   fill="var(--status-critical-bg)"
                   fillOpacity={0.75}
                 />
-                {renderFaultWindows(faultWindows, 'od', totalSpanMinutes)}
+                {renderFaultWindows(visibleFaultWindows, 'od', totalSpanMinutes)}
                 <ReferenceLine
                   y={5}
                   stroke="var(--status-stable-fg)"
@@ -327,13 +526,13 @@ export function TelemetryCharts({
           </div>
           <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} syncId={syncId}>
+              <LineChart data={visibleData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(eventMarkers, 'bio')}
-                {renderFaultWindows(faultWindows, 'bio', totalSpanMinutes)}
+                {renderEventMarkers(visibleEventMarkers, 'bio', totalSpanMinutes)}
+                {renderFaultWindows(visibleFaultWindows, 'bio', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}
@@ -404,13 +603,13 @@ export function TelemetryCharts({
           </div>
           <div className={`${chartHeightClass} w-full`}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} syncId={syncId}>
+              <LineChart data={visibleData} syncId={syncId}>
                 <CartesianGrid
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(eventMarkers, 'nh3')}
-                {renderFaultWindows(faultWindows, 'nh3', totalSpanMinutes)}
+                {renderEventMarkers(visibleEventMarkers, 'nh3', totalSpanMinutes)}
+                {renderFaultWindows(visibleFaultWindows, 'nh3', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}

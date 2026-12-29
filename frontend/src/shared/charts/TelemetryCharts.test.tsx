@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TelemetryPoint } from '../api/types';
 import { TelemetryCharts } from './TelemetryCharts';
@@ -112,9 +112,13 @@ describe('TelemetryCharts', () => {
   });
 
   it('renders MEAL_FEED and MEAL_FEED_HYPOXIA markers as ReferenceLine without extra ReferenceArea bands', () => {
+    const spanPoints: TelemetryPoint[] = [
+      { ...pts[0], simulatedMinute: 0 },
+      { ...pts[0], simulatedMinute: 1440 },
+    ];
     render(
       <TelemetryCharts
-        points={pts}
+        points={spanPoints}
         visibleCharts={['biomass']}
         faultWindows={[]}
         eventMarkers={[
@@ -181,5 +185,44 @@ describe('TelemetryCharts', () => {
     expect(areas).toHaveLength(2);
     expect(areas[0]).toHaveAttribute('data-label', '⚡');
     expect(areas[1]).toHaveAttribute('data-label', '⚡ Queda de Energia');
+  });
+
+  it('compacts crowded MEAL_FEED markers to 🍽️ and expands when zoomed in and resets with Ver tudo', () => {
+    const manyPoints: TelemetryPoint[] = Array.from({ length: 40 }, (_, i) => ({
+      ...pts[0],
+      simulatedMinute: i * 60,
+    }));
+    const manyMeals = [420, 660, 900, 1140, 1860, 2100].map((m) => ({
+      minute: m,
+      label: `🍽️ ${Math.floor(m / 60).toString().padStart(2, '0')}h00`,
+      kind: 'MEAL_FEED',
+    }));
+
+    render(
+      <TelemetryCharts
+        points={manyPoints}
+        visibleCharts={['od']}
+        eventMarkers={manyMeals}
+      />
+    );
+
+    expect(screen.getByText(/Visão completa/i)).toBeInTheDocument();
+    const crowdedLines = screen.getAllByTestId('reference-line');
+    expect(crowdedLines[0]).toHaveAttribute('data-label', '🍽️');
+
+    fireEvent.click(screen.getByRole('button', { name: /Aumentar zoom/i }));
+    expect(screen.getByText(/Intervalo:/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('slider', { name: /Navegar na linha do tempo/i })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Aumentar zoom/i }));
+    const zoomedLines = screen.getAllByTestId('reference-line');
+    expect(zoomedLines.some((l) => l.getAttribute('data-label') === '🍽️ 35h00')).toBe(
+      true
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver tudo/i }));
+    expect(screen.getByText(/Visão completa/i)).toBeInTheDocument();
   });
 });
