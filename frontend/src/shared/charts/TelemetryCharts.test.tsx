@@ -8,8 +8,19 @@ vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children?: ReactNode }) => (
     <div data-testid="responsive-container">{children}</div>
   ),
-  LineChart: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="line-chart">{children}</div>
+  LineChart: ({
+    data,
+    children,
+  }: {
+    data?: Array<{ simulatedMinute: number }>;
+    children?: ReactNode;
+  }) => (
+    <div
+      data-testid="line-chart"
+      data-minutes={data ? data.map((d) => d.simulatedMinute).join(',') : ''}
+    >
+      {children}
+    </div>
   ),
   CartesianGrid: () => null,
   XAxis: () => null,
@@ -224,5 +235,36 @@ describe('TelemetryCharts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Ver tudo/i }));
     expect(screen.getByText(/Visão completa/i)).toBeInTheDocument();
+  });
+
+  it('preserves eventMarkers and faultWindows minutes when downsampling >720 points', () => {
+    const longRunPoints: TelemetryPoint[] = Array.from(
+      { length: 1500 },
+      (_, i) => ({
+        ...pts[0],
+        simulatedMinute: i,
+      })
+    );
+
+    render(
+      <TelemetryCharts
+        points={longRunPoints}
+        visibleCharts={['od']}
+        faultWindows={[
+          { startMinute: 422, endMinute: 432, label: '⚡ Queda de Energia' },
+        ]}
+        eventMarkers={[
+          { minute: 661, label: '🍽️ 11h01', kind: 'MEAL_FEED' },
+        ]}
+      />
+    );
+
+    const chart = screen.getByTestId('line-chart');
+    const minutes = (chart.getAttribute('data-minutes') ?? '')
+      .split(',')
+      .map(Number);
+    expect(minutes).toContain(422);
+    expect(minutes).toContain(432);
+    expect(minutes).toContain(661);
   });
 });

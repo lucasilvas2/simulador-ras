@@ -175,6 +175,16 @@ export function TelemetryCharts({
     totalLen > 0 &&
     (startIdx > 0 || endIdx < totalLen - 1);
 
+  const importantMinutes = useMemo(() => {
+    const set = new Set<number>();
+    for (const m of eventMarkers) set.add(m.minute);
+    for (const w of faultWindows) {
+      set.add(w.startMinute);
+      set.add(w.endMinute);
+    }
+    return set;
+  }, [eventMarkers, faultWindows]);
+
   const visibleData = useMemo(() => {
     if (chartData.length === 0) return [];
     const sliced = chartData.slice(startIdx, endIdx + 1);
@@ -183,15 +193,19 @@ export function TelemetryCharts({
     }
     const step = Math.ceil(sliced.length / 720);
     const sampled: ChartPoint[] = [];
-    for (let i = 0; i < sliced.length; i += step) {
-      sampled.push(sliced[i]);
-    }
-    const last = sliced[sliced.length - 1];
-    if (sampled[sampled.length - 1] !== last) {
-      sampled.push(last);
+    for (let i = 0; i < sliced.length; i++) {
+      const pt = sliced[i];
+      if (
+        i === 0 ||
+        i === sliced.length - 1 ||
+        i % step === 0 ||
+        importantMinutes.has(pt.simulatedMinute)
+      ) {
+        sampled.push(pt);
+      }
     }
     return sampled;
-  }, [chartData, startIdx, endIdx]);
+  }, [chartData, startIdx, endIdx, importantMinutes]);
 
   const firstMinute = visibleData[0]?.simulatedMinute ?? 0;
   const lastMinute = visibleData[visibleData.length - 1]?.simulatedMinute ?? 0;
