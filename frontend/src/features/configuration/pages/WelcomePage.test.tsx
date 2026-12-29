@@ -39,16 +39,29 @@ describe('WelcomePage', () => {
     renderWelcomePage();
 
     expect(
-      screen.getByRole('heading', { level: 1 })
+      screen.getByRole('heading', {
+        level: 1,
+        name: /olá! o que você gostaria de testar no tanque hoje\?/i,
+      })
     ).toBeInTheDocument();
 
-    const presetsLink = screen.getByRole('link', { name: /cenário pronto/i });
+    const presetsLink = screen.getByRole('link', {
+      name: /explorar cenários prontos/i,
+    });
     expect(presetsLink).toHaveAttribute('href', '/cenarios');
 
-    const customLink = screen.getByRole('link', { name: /cenário personalizado/i });
+    const customLink = screen.getByRole('link', {
+      name: /criar cenário personalizado/i,
+    });
     expect(customLink).toHaveAttribute('href', '/configurar');
 
-    const methodologyLinks = screen.getAllByRole('link', { name: /metodologia/i });
-    expect(methodologyLinks.some((link) => link.getAttribute('href') === '/metodologia')).toBe(true);
+    const methodologyLinks = screen.getAllByRole('link', {
+      name: /metodologia|entenda os cálculos/i,
+    });
+    expect(
+      methodologyLinks.some(
+        (link) => link.getAttribute('href') === '/metodologia'
+      )
+    ).toBe(true);
   });
 });

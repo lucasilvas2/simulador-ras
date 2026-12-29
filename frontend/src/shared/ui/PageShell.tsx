@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Waves, BookOpen } from 'lucide-react';
 import { cn } from './cn';
 
 export interface PageShellProps {
@@ -10,34 +9,28 @@ export interface PageShellProps {
 
 export function AppHeader() {
   return (
-    <header className="border-b border-border-default bg-bg-surface">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+    <header className="mx-auto w-full max-w-[1118px] px-4 pt-6 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-default bg-bg-surface px-5 py-2.5">
         <Link
           to="/"
-          className="flex items-center gap-2.5 text-text-primary hover:opacity-90"
+          className="text-base font-bold tracking-tight text-brand-primary transition-opacity hover:opacity-85"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-subtle text-brand-primary">
-            <Waves className="h-5 w-5" aria-hidden={true} />
-          </span>
-          <div className="flex flex-col">
-            <span className="text-sm font-semibold leading-tight">
-              Simulador RAS
-            </span>
-            <span className="text-xs text-text-muted">
-              Digital Twin · Tilápia
-            </span>
-          </div>
+          Simulador RAS
         </Link>
 
-        <nav aria-label="Navegação principal" className="flex items-center gap-4">
-          <Link
-            to="/metodologia"
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-bg-subtle hover:text-text-primary"
-          >
-            <BookOpen className="h-4 w-4 text-brand-primary" aria-hidden={true} />
-            <span>Metodologia &amp; Arquitetura</span>
-          </Link>
-        </nav>
+        <div className="flex items-center gap-4">
+          <span className="hidden text-xs text-text-secondary md:inline">
+            Simulador RAS · Cultivo Intensivo de Tilápia
+          </span>
+          <nav aria-label="Navegação principal">
+            <Link
+              to="/metodologia"
+              className="inline-flex h-8 items-center rounded-lg border border-border-default bg-bg-subtle px-3 text-xs font-medium text-text-primary transition-colors hover:bg-bg-canvas"
+            >
+              Metodologia &amp; Arquitetura
+            </Link>
+          </nav>
+        </div>
       </div>
     </header>
   );
@@ -45,13 +38,10 @@ export function AppHeader() {
 
 export function PortfolioFooter() {
   return (
-    <footer className="border-t border-border-default bg-bg-surface py-6">
-      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-text-muted sm:flex-row sm:px-6 lg:px-8">
-        <p>
-          Simulador RAS — Ambiente Educacional e de Portfólio em Aquicultura de
-          Recirculação
-        </p>
-        <p>Base técnica: Embrapa, FAO e CMFRI</p>
+    <footer className="mx-auto w-full max-w-[1118px] px-4 py-5 sm:px-6">
+      <div className="flex flex-col items-center justify-between gap-2 text-xs text-text-muted sm:flex-row">
+        <p>Criado por Lucas Silva · Projeto de Portfólio</p>
+        <p>Base técnica: Embrapa · FAO · CMFRI</p>
       </div>
     </footer>
   );
@@ -63,7 +53,7 @@ export function PageShell({ children, className }: PageShellProps) {
       <AppHeader />
       <main
         className={cn(
-          'mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8',
+          'mx-auto w-full max-w-[1118px] flex-1 px-4 py-6 sm:px-6',
           className
         )}
       >
