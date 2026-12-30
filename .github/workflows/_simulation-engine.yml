@@ -1,0 +1,53 @@
+name: Simulation Engine Quality Gates
+
+on:
+  workflow_call:
+
+jobs:
+  simulation-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: simulation-engine/go.mod
+          cache-dependency-path: simulation-engine/go.sum
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: simulation-engine
+
+      - name: Run go vet
+        working-directory: simulation-engine
+        run: go vet ./...
+
+      - name: Run tests with race detector and coverage
+        working-directory: simulation-engine
+        run: go test -race -coverprofile=coverage.out ./...
+
+      - name: Enforce >= 85% coverage on critical packages
+        working-directory: simulation-engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in internal/simulation internal/resilience; do
+            { head -n 1 coverage.out; grep "${pkg}/" coverage.out || true; } > pkg_coverage.out
+            cov=$(go tool cover -func=pkg_coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
+            echo "Coverage for ${pkg}: ${cov:-0}%"
+            if [ -z "$cov" ] || awk "BEGIN {exit !($cov < 85)}"; then
+              echo "ERROR: ${pkg} coverage (${cov:-0}%) is below 85%"
+              exit 1
+            fi
+          done
+
+      - name: Run Gremlins mutation tests
+        uses: go-gremlins/gremlins-action@v2
+        with:
+          version: latest
+          workdir: simulation-engine
+          args: 'unleash --threshold-efficacy 0.60 ./internal/simulation ./internal/resilience'

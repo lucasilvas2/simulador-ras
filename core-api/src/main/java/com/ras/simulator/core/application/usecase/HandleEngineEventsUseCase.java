@@ -3,7 +3,6 @@ package com.ras.simulator.core.application.usecase;
 import com.ras.simulator.core.domain.model.RunAlert;
 import com.ras.simulator.core.domain.model.RunEvent;
 import com.ras.simulator.core.domain.model.RunStatus;
-import com.ras.simulator.core.domain.model.SimulationRun;
 import com.ras.simulator.core.domain.model.SummaryMetrics;
 import com.ras.simulator.core.domain.model.TelemetryPoint;
 import com.ras.simulator.core.domain.port.AlertRepository;
