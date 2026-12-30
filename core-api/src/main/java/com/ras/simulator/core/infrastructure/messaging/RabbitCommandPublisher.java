@@ -77,7 +77,8 @@ public class RabbitCommandPublisher implements CommandPublisher {
                         batch.alkalinityMgLCaCO3(),
                         batch.dailyFeedRatePercent(),
                         batch.feedMealsPerDay(),
-                        batch.proteinPercent()
+                        batch.proteinPercent(),
+                        batch.mealMinutesOfDay()
                 ),
                 new SimulationPayload(
                         config.durationSimulatedMinutes(),

@@ -9,6 +9,7 @@ import (
 	"simulador-ras/simulation-engine/internal/messaging"
 	"simulador-ras/simulation-engine/internal/resilience"
 	"simulador-ras/simulation-engine/internal/simulation"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -112,6 +113,7 @@ func mapStartCommand(
 		AlkalinityMgLCaCO3:       cmd.Batch.AlkalinityMgLCaCO3,
 		DailyFeedRatePercent:     cmd.Batch.DailyFeedRatePercent,
 		FeedMealsPerDay:          cmd.Batch.FeedMealsPerDay,
+		MealMinutesOfDay:         slices.Clone(cmd.Batch.MealMinutesOfDay),
 		ProteinPercent:           cmd.Batch.ProteinPercent,
 		DurationSimulatedMinutes: cmd.Simulation.DurationSimulatedMinutes,
 		SpeedMultiplier:          cmd.Simulation.InitialSpeedMultiplier,

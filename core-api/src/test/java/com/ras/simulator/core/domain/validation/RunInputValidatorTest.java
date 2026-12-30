@@ -6,6 +6,7 @@ import com.ras.simulator.core.domain.model.RunConfig;
 import com.ras.simulator.core.domain.model.ScheduledFault;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -206,6 +207,50 @@ class RunInputValidatorTest {
         assertThatThrownBy(() -> RunInputValidator.validateIntervene("INJECT", "OVERFEEDING", null, Map.of()))
                 .isInstanceOf(ValidationException.class);
         assertThatThrownBy(() -> RunInputValidator.validateIntervene("INJECT", "OVERFEEDING", null, Map.of("extraFeedKg", -2.0)))
+                .isInstanceOf(ValidationException.class);
+    }
+
+    @Test
+    void shouldAcceptValidCustomMealMinutesOfDay() {
+        BatchConfig batch = new BatchConfig(
+                1000, 150.0, 28.0, 7.2, 90.0, 3.0, 4, 32.0,
+                List.of(420, 660, 900, 1140)
+        );
+        RunConfig config = new RunConfig(batch, 720, 1, List.of());
+        assertThatCode(() -> RunInputValidator.validateRunConfig(config))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldRejectMealMinutesOfDayOutOfRangeOrUnsortedOrDuplicated() {
+        List<List<Integer>> invalidCases = List.of(
+                List.of(-1, 600),
+                List.of(420, 1440),
+                List.of(600, 600),
+                List.of(900, 420),
+                Arrays.asList(420, null)
+        );
+
+        for (List<Integer> invalidMealMinutes : invalidCases) {
+            BatchConfig batch = new BatchConfig(
+                    1000, 150.0, 28.0, 7.2, 90.0, 3.0, 4, 32.0,
+                    invalidMealMinutes
+            );
+            RunConfig config = new RunConfig(batch, 720, 1, List.of());
+            assertThatThrownBy(() -> RunInputValidator.validateRunConfig(config))
+                    .isInstanceOf(ValidationException.class);
+        }
+    }
+
+    @Test
+    void shouldValidateCancelNextMealIntervention() {
+        assertThatCode(() -> RunInputValidator.validateIntervene("CANCEL_NEXT_MEAL", "MEAL_FEED", null, Map.of()))
+                .doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> RunInputValidator.validateIntervene("CANCEL_NEXT_MEAL", "AERATION_OFF", null, Map.of()))
+                .isInstanceOf(ValidationException.class);
+
+        assertThatThrownBy(() -> RunInputValidator.validateIntervene("CANCEL_NEXT_MEAL", null, null, Map.of()))
                 .isInstanceOf(ValidationException.class);
     }
 }
