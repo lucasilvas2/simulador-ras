@@ -53,7 +53,7 @@ func DefaultBiologyParams() BiologyParams {
 		ReferenceProteinPct:          45.0,
 		BiofilterO2PerKgTAN:          4.57,
 		FishO2ConsumptionKgPerKgFeed: 0.25,
-		BaseFCR:                      1.40,
+		BaseFCR:                      1.20,
 		BasalO2Fraction:              0.30,
 		BasalTANFraction:             0.15,
 		GutEmptyingRatePerMin:        0.0085,
@@ -70,10 +70,12 @@ func CalculateTANProductionKgDay(dailyFeedKg, proteinPercent float64, params Bio
 	return dailyFeedKg * params.ReferenceTANFactorAt45Pct * (proteinPercent / params.ReferenceProteinPct)
 }
 
-func CalculateFCR(cumulativeFeedKg, initialBiomassKg, currentBiomassKg float64) float64 {
+const minFCRGainRatio = 0.005
 
+func CalculateFCR(cumulativeFeedKg, initialBiomassKg, currentBiomassKg float64) float64 {
 	gain := currentBiomassKg - initialBiomassKg
-	if cumulativeFeedKg <= 0 || gain <= 0 {
+	minMeaningfulGain := initialBiomassKg * minFCRGainRatio
+	if cumulativeFeedKg <= 0 || gain <= 0 || gain < minMeaningfulGain {
 		return 0
 	}
 
@@ -160,6 +162,13 @@ func NewInitialState(input RunInput) SimulationState {
 	odSat := CalculateSaturationODMgL(tempC)
 	initialOD := odSat * 0.90 // começa a 90% da saturação
 
+	initialTanMgL, initialNo2MgL, initialNh3MgL := calculateInitialNitrogenBaseline(
+		input,
+		initialBiomass,
+		tempC,
+		ph,
+	)
+
 	return SimulationState{
 		InitialFishCount:    input.FishCount,
 		LivingFishCount:     input.FishCount,
@@ -173,11 +182,43 @@ func NewInitialState(input RunInput) SimulationState {
 		TargetTempC:         tempC,
 		Ph:                  ph,
 		AlkalinityMgLCaCO3:  alkalinity,
+		TanMgL:              initialTanMgL,
+		Nh3MgL:              initialNh3MgL,
+		No2MgL:              initialNo2MgL,
 		Co2MgL:              2.0,
 		AerationActive:      true,
 		RecirculationActive: true,
 		BiofilterEfficiency: 1.0,
 	}
+}
+
+func calculateInitialNitrogenBaseline(input RunInput, initialBiomassKg, tempC, ph float64) (tanMgL, no2MgL, nh3MgL float64) {
+	params := DefaultBiologyParams()
+	volM3 := effectiveSystemVolumeM3(input)
+	volL := volM3 * 1000.0
+	if volL <= 0 {
+		return 0, 0, 0
+	}
+
+	dailyFeedKg := CalculateDailyFeedAmountKg(initialBiomassKg, input.DailyFeedRatePercent)
+	tanBasalKgMin := (CalculateTANProductionKgDay(dailyFeedKg, input.ProteinPercent, params) / 1440.0) * params.BasalTANFraction
+	tanAddedMgL := (tanBasalKgMin * 1e6) / volL
+
+	biofilterPassRate := (input.RecirculationFlowM3h / 60.0) / volM3
+	freshRateMin := (input.FreshWaterFlowM3h / 60.0) / volM3
+	tanRemovalRate := math.Min(biofilterPassRate, 0.90) + freshRateMin
+	if tanRemovalRate <= 0 || tanAddedMgL <= 0 {
+		return 0, 0, 0
+	}
+
+	tanMgL = tanAddedMgL / tanRemovalRate
+	tanOxidizedMgL := tanMgL * math.Min(biofilterPassRate, 0.90)
+	no2RemovalRate := math.Min(biofilterPassRate*1.2, 0.95) + freshRateMin
+	if no2RemovalRate > 0 {
+		no2MgL = tanOxidizedMgL / no2RemovalRate
+	}
+	nh3MgL = CalculateNH3MgL(tanMgL, ph, tempC)
+	return tanMgL, no2MgL, nh3MgL
 }
 
 type minuteContext struct {

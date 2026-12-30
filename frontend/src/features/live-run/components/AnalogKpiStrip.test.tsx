@@ -34,4 +34,19 @@ describe('AnalogKpiStrip', () => {
     expect(screen.getByText(/Escala 80–100%/)).toBeInTheDocument();
     expect(screen.getAllByRole('progressbar')).toHaveLength(4);
   });
+
+  it('renders placeholder dash without Estável badge when FCR is zero (undefined before first gain)', () => {
+    render(
+      <AnalogKpiStrip
+        latestPoint={{ ...samplePoint, fcr: 0, cumulativeFeedKg: 0 }}
+        volumeM3={50}
+      />,
+    );
+
+    const caCard = screen.getByText('Conversão Alimentar (CA)').closest('div')?.parentElement;
+    expect(caCard).not.toBeNull();
+    expect(caCard).toHaveTextContent('—');
+    expect(caCard).not.toHaveTextContent('0,00');
+    expect(caCard).not.toHaveTextContent('Estável');
+  });
 });

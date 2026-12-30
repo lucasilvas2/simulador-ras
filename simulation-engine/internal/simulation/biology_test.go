@@ -200,6 +200,84 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 	}
 }
 
+func TestNewInitialState_StabilizedNitrogenBaseline(t *testing.T) {
+	input := RunInput{
+		RunID:                "baseline-test",
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       28.0,
+	}
+
+	state := NewInitialState(input)
+	if state.TanMgL <= 0 {
+		t.Fatalf("expected initial TAN > 0 for stabilized RAS, got %v", state.TanMgL)
+	}
+	if state.Nh3MgL <= 0 || state.Nh3MgL >= 0.02 {
+		t.Fatalf("expected initial NH3 in (0, 0.02), got %v", state.Nh3MgL)
+	}
+	if state.No2MgL <= 0 {
+		t.Fatalf("expected initial NO2 > 0 for stabilized RAS, got %v", state.No2MgL)
+	}
+}
+
+func TestCalculateFCR_IgnoresNoiseBeforeMeaningfulGain(t *testing.T) {
+	// Ganho residual de 0.0001 kg logo após a 1ª refeição não pode gerar FCR de 45000
+	if got := CalculateFCR(4.5, 600.0, 600.0001); got != 0 {
+		t.Fatalf("expected 0 when gain is below minimum threshold, got %v", got)
+	}
+	// Após ganho significativo (>= 0.5% da biomassa inicial = 3 kg), calcula normalmente
+	if got := CalculateFCR(6.0, 600.0, 605.0); !almostEqual(got, 1.2, 1e-6) {
+		t.Fatalf("expected 1.20, got %v", got)
+	}
+}
+
+func TestStepMinute_HealthyRunConvergesToIdealFCR(t *testing.T) {
+	input := RunInput{
+		RunID:                "fcr-healthy-test",
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	maxFcr := 0.0
+	for m := 1; m <= 3*1440; m++ {
+		state = StepMinute(state, input, params, m, 0)
+		if state.Fcr > maxFcr {
+			maxFcr = state.Fcr
+		}
+	}
+
+	if maxFcr > 10.0 {
+		t.Fatalf("expected no extreme FCR spike after first meal, got maxFcr=%.2f", maxFcr)
+	}
+	if state.Fcr <= 0 || state.Fcr > 1.3 {
+		t.Fatalf("expected final FCR in ideal range (0, 1.3], got %.4f (survival=%.1f%%, nh3=%.4f, od=%.2f)",
+			state.Fcr, state.SurvivalPct, state.Nh3MgL, state.OdMgL)
+	}
+}
+
 func TestResolveMealMinutes(t *testing.T) {
 	// 1x/dia -> centro da janela diurna (12h00 = 720)
 	single := ResolveMealMinutes(1, nil)
