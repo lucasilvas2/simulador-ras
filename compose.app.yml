@@ -1,0 +1,61 @@
+services:
+  core-api:
+    build:
+      context: ./core-api
+      dockerfile: Dockerfile
+    container_name: simulador-ras-core-api
+    environment:
+      CORE_API_PORT: ${CORE_API_PORT:-8080}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-simulador_ras}
+      POSTGRES_USER: ${POSTGRES_USER:-ras_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ras_password}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-ras_user}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-ras_password}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - frontend-net
+      - backend-net
+
+  simulation-engine:
+    build:
+      context: ./simulation-engine
+      dockerfile: Dockerfile
+    container_name: simulador-ras-simulation-engine
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ras_user}:${RABBITMQ_PASS:-ras_password}@rabbitmq:5672/
+      REDIS_ADDR: redis:6379
+      ALERT_DEDUP_TTL_SECONDS: ${ALERT_DEDUP_TTL_SECONDS:-30}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: simulador-ras-frontend
+    environment:
+      CORE_API_UPSTREAM: ${CORE_API_UPSTREAM:-core-api:8080}
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      core-api:
+        condition: service_healthy
+    networks:
+      - frontend-net
+
+networks:
+  frontend-net:
+    driver: bridge
