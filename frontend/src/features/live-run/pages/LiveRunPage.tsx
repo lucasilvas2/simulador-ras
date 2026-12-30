@@ -3,11 +3,8 @@ import {
   classifyDissolvedOxygen,
   type RasStatus,
 } from '../../../shared/domain/rasThresholds';
-import type { RunEvent, RunStatus } from '../../../shared/api/types';
-import {
-  TelemetryCharts,
-  type FaultWindow,
-} from '../../../shared/charts/TelemetryCharts';
+import type { RunStatus } from '../../../shared/api/types';
+import { TelemetryCharts } from '../../../shared/charts/TelemetryCharts';
 import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
@@ -20,7 +17,6 @@ import { TankSchematicCard } from '../components/TankSchematicCard';
 import { useRunStream } from '../hooks/useRunStream';
 import {
   deriveActionTimeline,
-  deriveEventMarkers,
   formatSimClock,
 } from '../utils/deriveActionTimeline';
 
@@ -46,59 +42,6 @@ function semioticCardBorder(status: RasStatus | null): string {
     return 'border-status-warning-fg/50';
   }
   return '';
-}
-
-function deriveFaultWindows(
-  events: RunEvent[],
-  currentMinute: number
-): FaultWindow[] {
-  const windows: FaultWindow[] = [];
-  let openAerationStart: number | null = null;
-  let openAerationDuration: number | null = null;
-
-  for (const ev of events) {
-    if (ev.status !== 'APPLIED') continue;
-    const isAerationStart =
-      ev.kind === 'AERATION_OFF' ||
-      (ev.kind === 'FAULT_STARTED' && ev.action === 'AERATION_OFF');
-    const isAerationEnd =
-      ev.action === 'RESTORE_AERATION' ||
-      ev.kind === 'RESTORE_AERATION' ||
-      (ev.kind === 'FAULT_ENDED' && ev.action === 'AERATION_OFF');
-
-    if (isAerationStart) {
-      openAerationStart = ev.simulatedMinute;
-      openAerationDuration =
-        typeof ev.details.durationMinutes === 'number'
-          ? ev.details.durationMinutes
-          : null;
-    } else if (isAerationEnd && openAerationStart !== null) {
-      windows.push({
-        startMinute: openAerationStart,
-        endMinute: Math.max(openAerationStart + 1, ev.simulatedMinute),
-        label: '⚡ Queda de Energia',
-      });
-      openAerationStart = null;
-      openAerationDuration = null;
-    }
-  }
-
-  if (openAerationStart !== null) {
-    const endMinute =
-      openAerationDuration !== null
-        ? Math.min(
-            Math.max(currentMinute, openAerationStart + 1),
-            openAerationStart + openAerationDuration
-          )
-        : Math.max(currentMinute, openAerationStart + 1);
-    windows.push({
-      startMinute: openAerationStart,
-      endMinute,
-      label: '⚡ Queda de Energia',
-    });
-  }
-
-  return windows;
 }
 
 export function LiveRunPage() {
@@ -154,8 +97,6 @@ export function LiveRunPage() {
     ? { minute: nextScheduledItem.minute, title: nextScheduledItem.title }
     : null;
 
-  const eventMarkers = deriveEventMarkers(events);
-  const faultWindows = deriveFaultWindows(events, currentMinute);
   const recentAlerts = [...alerts].reverse().slice(0, 5);
   const latestCancelRejectionEvent = [...events]
     .reverse()
@@ -226,8 +167,8 @@ export function LiveRunPage() {
           <TelemetryCharts
             points={points}
             syncId="ras-live"
-            faultWindows={faultWindows}
-            eventMarkers={eventMarkers}
+            events={events}
+            currentMinute={currentMinute}
             compact
           />
         </div>

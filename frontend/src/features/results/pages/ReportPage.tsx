@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, GitCompare, Zap } from 'lucide-react';
+import { ArrowLeft, GitCompare } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { runsApi } from '../../../shared/api/runsApi';
 import type {
-  RunAlert,
   RunEvent,
   RunSnapshotResponse,
   SummaryMetrics,
@@ -15,6 +14,7 @@ import {
   type RasStatus,
 } from '../../../shared/domain/rasThresholds';
 import {
+  classifyRunStatus,
   formatPresetLabel,
   formatRunDisplayName,
   formatRunDuration,
@@ -24,15 +24,7 @@ import { Card } from '../../../shared/ui/Card';
 import { PageShell } from '../../../shared/ui/PageShell';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
 import { cn } from '../../../shared/ui/cn';
-
-interface TimelineEntry {
-  id: string;
-  simulatedMinute: number;
-  kind: 'EVENT' | 'ALERT';
-  title: string;
-  description: string;
-  severity?: RasStatus;
-}
+import { ReportTimelineCard } from '../components/ReportTimelineCard';
 
 const BANNER_CLASSES: Record<RasStatus, string> = {
   CRITICAL: 'bg-status-critical-bg border-status-critical-fg/40',
@@ -52,12 +44,6 @@ const KPI_BORDER_CLASSES: Record<RasStatus, string> = {
   STABLE: 'border-status-stable-fg/40',
 };
 
-function formatSimulatedTime(minutes: number): string {
-  const hrs = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${String(hrs).padStart(2, '0')}h${String(mins).padStart(2, '0')}`;
-}
-
 function classifySurvival(survivalPct: number): RasStatus {
   if (survivalPct >= 98) {
     return 'STABLE';
@@ -72,79 +58,34 @@ function computeBiologicalVerdict(metrics: SummaryMetrics | null): {
   status: RasStatus;
   summary: string;
 } {
+  const status = classifyRunStatus(metrics);
   if (!metrics) {
     return {
-      status: 'WARNING',
+      status,
       summary: 'A execução ainda não possui métricas finais consolidadas.',
     };
   }
 
-  const odStatus = classifyDissolvedOxygen(metrics.minOdMgL);
-  const fcrStatus = classifyFeedConversion(metrics.finalFcr);
   const mortalityPct = Math.max(0, 100 - metrics.finalSurvivalPct);
 
-  if (
-    odStatus === 'CRITICAL' ||
-    fcrStatus === 'CRITICAL' ||
-    metrics.criticalAlertsCount > 0 ||
-    metrics.finalSurvivalPct < 95
-  ) {
+  if (status === 'CRITICAL') {
     return {
-      status: 'CRITICAL',
+      status,
       summary: `O oxigênio mínimo atingiu ${metrics.minOdMgL.toFixed(2)} mg/L (limiar crítico < 3,0 mg/L), gerando mortalidade de ${mortalityPct.toFixed(1)}% do lote e conversão alimentar de ${metrics.finalFcr.toFixed(2)} CA.`,
     };
   }
 
-  if (
-    odStatus === 'WARNING' ||
-    fcrStatus === 'WARNING' ||
-    metrics.totalAlertsCount > 0 ||
-    metrics.finalSurvivalPct < 98
-  ) {
+  if (status === 'WARNING') {
     return {
-      status: 'WARNING',
+      status,
       summary: `Foram registrados desvios moderados de qualidade de água (OD mínimo de ${metrics.minOdMgL.toFixed(2)} mg/L) com sobrevivência final de ${metrics.finalSurvivalPct.toFixed(1)}% e conversão alimentar de ${metrics.finalFcr.toFixed(2)} CA.`,
     };
   }
 
   return {
-    status: 'STABLE',
+    status,
     summary: `Parâmetros de qualidade de água (OD mínimo ${metrics.minOdMgL.toFixed(2)} mg/L), sobrevivência (${metrics.finalSurvivalPct.toFixed(1)}%) e conversão alimentar (${metrics.finalFcr.toFixed(2)} CA) mantidos na faixa ideal.`,
   };
-}
-
-function alertSeverityToRasStatus(severity: string): RasStatus {
-  const upper = severity.toUpperCase();
-  if (upper === 'CRITICAL' || upper === 'ERROR') {
-    return 'CRITICAL';
-  }
-  if (upper === 'WARNING' || upper === 'WARN') {
-    return 'WARNING';
-  }
-  return 'STABLE';
-}
-
-function buildTimeline(events: RunEvent[], alerts: RunAlert[]): TimelineEntry[] {
-  const eventEntries: TimelineEntry[] = events.map((ev) => ({
-    id: `ev-${ev.id}`,
-    simulatedMinute: ev.simulatedMinute,
-    kind: 'EVENT',
-    title: `${ev.kind} · ${ev.action}`,
-    description: ev.reason ?? `Status: ${ev.status}`,
-  }));
-
-  const alertEntries: TimelineEntry[] = alerts.map((al) => ({
-    id: `al-${al.id}`,
-    simulatedMinute: al.simulatedMinute,
-    kind: 'ALERT',
-    title: al.alertType,
-    description: `${al.message} (${al.metric}: ${al.value.toFixed(2)} / limite ${al.threshold.toFixed(2)})`,
-    severity: alertSeverityToRasStatus(al.severity),
-  }));
-
-  return [...eventEntries, ...alertEntries].sort(
-    (a, b) => a.simulatedMinute - b.simulatedMinute
-  );
 }
 
 function buildRecommendations(
@@ -243,7 +184,6 @@ export function ReportPage() {
   const snapshot = snapshotQuery.data;
   const metrics = snapshot.summaryMetrics ?? snapshot.run.summaryMetrics;
   const verdict = computeBiologicalVerdict(metrics);
-  const timeline = buildTimeline(snapshot.events, snapshot.alerts);
   const recommendations = buildRecommendations(metrics, snapshot.events);
 
   const baseRun = completedRunsQuery.data?.find(
@@ -390,70 +330,20 @@ export function ReportPage() {
       {/* Corpo em 2 colunas: Gráficos à esquerda + Linha do tempo e Condutas à direita */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_1fr] lg:items-start">
         <section aria-label="Curvas temporais consolidadas">
-          <TelemetryCharts points={snapshot.telemetryPoints} syncId="ras-report" />
+          <TelemetryCharts
+            points={snapshot.telemetryPoints}
+            syncId="ras-report"
+            events={snapshot.events}
+            currentMinute={totalMinutes}
+            allowToggleMarkers
+          />
         </section>
 
         <aside className="space-y-4">
-          <Card className="space-y-3">
-            <h2 className="text-sm font-bold text-text-primary">
-              Linha do tempo (Causa &amp; Efeito)
-            </h2>
-
-            {timeline.length === 0 ? (
-              <p className="text-xs text-text-muted">
-                Nenhum evento ou alerta foi registrado durante esta simulação.
-              </p>
-            ) : (
-              <ol className="space-y-2.5">
-                {timeline.map((entry) => {
-                  const isAlert = entry.kind === 'ALERT' && entry.severity;
-                  const borderClass = isAlert
-                    ? KPI_BORDER_CLASSES[entry.severity!]
-                    : 'border-border-default';
-
-                  return (
-                    <li
-                      key={entry.id}
-                      className={cn(
-                        'rounded-lg border bg-bg-surface p-3 space-y-1.5',
-                        borderClass
-                      )}
-                    >
-                      {isAlert && entry.severity ? (
-                        <>
-                          <div className="flex items-center justify-between gap-2">
-                            <StatusBadge status={entry.severity} />
-                            <span className="font-mono text-xs text-text-muted">
-                              {formatSimulatedTime(entry.simulatedMinute)} simulado
-                            </span>
-                          </div>
-                          <p className="text-xs text-text-secondary">
-                            {entry.description}
-                          </p>
-                        </>
-                      ) : (
-                        <div className="flex items-start gap-2">
-                          <Zap
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-warning-fg"
-                            aria-hidden={true}
-                          />
-                          <div className="space-y-0.5">
-                            <p className="text-xs font-semibold text-text-primary">
-                              {entry.title}
-                            </p>
-                            <p className="text-xs text-text-secondary">
-                              Início: {formatSimulatedTime(entry.simulatedMinute)} ·{' '}
-                              {entry.description}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </Card>
+          <ReportTimelineCard
+            events={snapshot.events}
+            alerts={snapshot.alerts}
+          />
 
           <Card variant="subtle" className="space-y-2">
             <h2 className="text-sm font-bold text-text-primary">

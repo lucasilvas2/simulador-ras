@@ -3,6 +3,19 @@ import type {
   RunEvent,
   ScheduledFault,
 } from '../../../shared/api/types';
+import {
+  INTERNAL_LIFECYCLE_KINDS,
+  describeFaultTitle,
+  formatKg,
+  formatSimClock,
+  resolveEventKind,
+} from '../../../shared/domain/runTimelineLabels';
+import {
+  deriveEventMarkers,
+  type TelemetryEventMarker,
+} from '../../../shared/charts/telemetryMarkers';
+
+export { deriveEventMarkers, formatSimClock, type TelemetryEventMarker };
 
 export type ActionTimelineStatus =
   | 'SCHEDULED'
@@ -26,87 +39,6 @@ export interface ActionTimelineItem {
   cancelAction?: 'CANCEL_SCHEDULED' | 'CANCEL_NEXT_MEAL';
   isHypoxiaWarning?: boolean;
   isCancelConfirmed?: boolean;
-}
-
-export interface TelemetryEventMarker {
-  minute: number;
-  label: string;
-  kind: string;
-}
-
-const INTERNAL_LIFECYCLE_KINDS = new Set([
-  'RUN_STARTED',
-  'RUN_PAUSED',
-  'RUN_RESUMED',
-  'RUN_COMPLETED',
-  'RUN_STOPPED',
-  'RUN_FAILED',
-  'CONTROL',
-]);
-
-export function formatSimClock(minutes: number): string {
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
-}
-
-function describeFaultTitle(
-  kind: string,
-  details?: Record<string, unknown>
-): string {
-  if (kind === 'AERATION_OFF') {
-    const dur =
-      typeof details?.durationMinutes === 'number'
-        ? ` (${details.durationMinutes} min)`
-        : '';
-    return `Queda de Energia${dur}`;
-  }
-  if (kind === 'RESTORE_AERATION') {
-    return 'Aeração religada';
-  }
-  if (kind === 'TEMP_CHANGE') {
-    const temp =
-      typeof details?.targetTempCelsius === 'number'
-        ? ` → ${details.targetTempCelsius.toFixed(1).replace('.', ',')} °C`
-        : '';
-    return `Alteração Térmica${temp}`;
-  }
-  if (kind === 'OVERFEEDING') {
-    const kg =
-      typeof details?.extraFeedKg === 'number'
-        ? ` (+${details.extraFeedKg.toFixed(1).replace('.', ',')} kg)`
-        : '';
-    return `Superalimentação${kg}`;
-  }
-  if (kind === 'FILTER_DEGRADATION') {
-    return 'Degradação do Biofiltro';
-  }
-  if (kind === 'INTERVENE') {
-    return 'Intervenção operacional';
-  }
-  return kind;
-}
-
-function resolveEventKind(ev: RunEvent): { kind: string; ended: boolean } {
-  if (ev.kind === 'FAULT_STARTED') {
-    return { kind: ev.action || ev.kind, ended: false };
-  }
-  if (ev.kind === 'FAULT_ENDED') {
-    return { kind: ev.action || ev.kind, ended: true };
-  }
-  if (ev.action === 'RESTORE_AERATION') {
-    return { kind: 'RESTORE_AERATION', ended: false };
-  }
-  return { kind: ev.kind, ended: false };
-}
-function shortKindLabel(kind: string): string {
-  if (kind === 'AERATION_OFF') return 'Aeração desligada';
-  if (kind === 'RESTORE_AERATION') return 'Aeração religada';
-  if (kind === 'TEMP_CHANGE') return 'Alteração térmica';
-  if (kind === 'OVERFEEDING') return 'Superalimentação';
-  if (kind === 'FILTER_DEGRADATION') return 'Degradação do Biofiltro';
-  if (kind === 'INTERVENE') return 'Intervenção operacional';
-  return 'Evento operacional';
 }
 
 const DEFAULT_MEAL_WINDOW_START_MIN = 420; // 07h00
@@ -143,11 +75,6 @@ export function resolveMealMinutesOfDay(
     );
   }
   return resolved;
-}
-
-function formatKg(value: unknown): string {
-  const num = typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  return num.toFixed(2).replace('.', ',');
 }
 
 function deriveUpcomingMeals(
@@ -416,33 +343,4 @@ export function deriveActionTimeline(
     if (a.status === 'SCHEDULED') return a.minute - b.minute;
     return b.minute - a.minute;
   });
-}
-
-export function deriveEventMarkers(events: RunEvent[]): TelemetryEventMarker[] {
-  return events
-    .filter(
-      (ev) =>
-        ev.status === 'APPLIED' &&
-        !INTERNAL_LIFECYCLE_KINDS.has(ev.kind) &&
-        ev.action !== 'CANCEL_SCHEDULED' &&
-        ev.kind !== 'CANCEL_SCHEDULED' &&
-        !(ev.kind === 'INTERVENTION' && ev.action === 'CANCEL_NEXT_MEAL')
-    )
-    .map((ev) => {
-      if (ev.kind === 'MEAL_FEED') {
-        const hypoxiaSkipped = Boolean(ev.details?.hypoxiaSkipped);
-        return {
-          minute: ev.simulatedMinute,
-          label: `🍽️ ${formatSimClock(ev.simulatedMinute)}`,
-          kind: hypoxiaSkipped ? 'MEAL_FEED_HYPOXIA' : 'MEAL_FEED',
-        };
-      }
-      const { kind, ended } = resolveEventKind(ev);
-      const prefix = ended ? 'Fim: ' : '';
-      return {
-        minute: ev.simulatedMinute,
-        label: `${formatSimClock(ev.simulatedMinute)} · ${prefix}${shortKindLabel(kind)}`,
-        kind,
-      };
-    });
 }
