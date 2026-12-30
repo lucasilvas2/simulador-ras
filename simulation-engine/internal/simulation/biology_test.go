@@ -179,7 +179,7 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 	// Estável por 60 min
 	stable := NewInitialState(input)
 	for m := 1; m <= 60; m++ {
-		stable = StepMinute(stable, input, params, 0)
+		stable = StepMinute(stable, input, params, m, 0)
 	}
 	if stable.OdMgL < 5.0 {
 		t.Fatalf("expected stable OD >= 5.0, got %.2f", stable.OdMgL)
@@ -190,12 +190,402 @@ func TestStepMinute_StableVsAerationOff(t *testing.T) {
 	outage.AerationActive = false
 	outage.RecirculationActive = false
 	for m := 1; m <= 180; m++ {
-		outage = StepMinute(outage, input, params, 0)
+		outage = StepMinute(outage, input, params, m, 0)
 	}
 	if outage.OdMgL >= 3.0 {
 		t.Fatalf("expected hypoxic OD < 3.0 during outage, got %.2f", outage.OdMgL)
 	}
 	if outage.Co2MgL <= stable.Co2MgL {
 		t.Fatalf("expected CO2 to rise during outage: outage=%.2f stable=%.2f", outage.Co2MgL, stable.Co2MgL)
+	}
+}
+
+func TestNewInitialState_StabilizedNitrogenBaseline(t *testing.T) {
+	input := RunInput{
+		RunID:                "baseline-test",
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       28.0,
+	}
+
+	state := NewInitialState(input)
+	if state.TanMgL <= 0 {
+		t.Fatalf("expected initial TAN > 0 for stabilized RAS, got %v", state.TanMgL)
+	}
+	if state.Nh3MgL <= 0 || state.Nh3MgL >= 0.02 {
+		t.Fatalf("expected initial NH3 in (0, 0.02), got %v", state.Nh3MgL)
+	}
+	if state.No2MgL <= 0 {
+		t.Fatalf("expected initial NO2 > 0 for stabilized RAS, got %v", state.No2MgL)
+	}
+}
+
+func TestCalculateFCR_IgnoresNoiseBeforeMeaningfulGain(t *testing.T) {
+	// Ganho residual de 0.0001 kg logo após a 1ª refeição não pode gerar FCR de 45000
+	if got := CalculateFCR(4.5, 600.0, 600.0001); got != 0 {
+		t.Fatalf("expected 0 when gain is below minimum threshold, got %v", got)
+	}
+	// Após ganho significativo (>= 0.5% da biomassa inicial = 3 kg), calcula normalmente
+	if got := CalculateFCR(6.0, 600.0, 605.0); !almostEqual(got, 1.2, 1e-6) {
+		t.Fatalf("expected 1.20, got %v", got)
+	}
+}
+
+func TestStepMinute_HealthyRunConvergesToIdealFCR(t *testing.T) {
+	input := RunInput{
+		RunID:                "fcr-healthy-test",
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	maxFcr := 0.0
+	for m := 1; m <= 3*1440; m++ {
+		state = StepMinute(state, input, params, m, 0)
+		if state.Fcr > maxFcr {
+			maxFcr = state.Fcr
+		}
+	}
+
+	if maxFcr > 10.0 {
+		t.Fatalf("expected no extreme FCR spike after first meal, got maxFcr=%.2f", maxFcr)
+	}
+	if state.Fcr <= 0 || state.Fcr > 1.3 {
+		t.Fatalf("expected final FCR in ideal range (0, 1.3], got %.4f (survival=%.1f%%, nh3=%.4f, od=%.2f)",
+			state.Fcr, state.SurvivalPct, state.Nh3MgL, state.OdMgL)
+	}
+}
+
+func TestResolveMealMinutes(t *testing.T) {
+	// 1x/dia -> centro da janela diurna (12h00 = 720)
+	single := ResolveMealMinutes(1, nil)
+	if len(single) != 1 || single[0] != 720 {
+		t.Fatalf("expected [720], got %v", single)
+	}
+
+	// 4x/dia -> 07h00, 11h00, 15h00, 19h00
+	four := ResolveMealMinutes(4, nil)
+	expectedFour := []int{420, 660, 900, 1140}
+	if len(four) != len(expectedFour) {
+		t.Fatalf("expected %v, got %v", expectedFour, four)
+	}
+	for i := range expectedFour {
+		if four[i] != expectedFour[i] {
+			t.Fatalf("index %d: expected %d, got %d", i, expectedFour[i], four[i])
+		}
+	}
+
+	// Horários customizados (incluindo noturno) são preservados e ordenados sem duplicatas
+	custom := ResolveMealMinutes(2, []int{1380, 60, 60, -5, 1440})
+	expectedCustom := []int{60, 1380}
+	if len(custom) != len(expectedCustom) {
+		t.Fatalf("expected %v, got %v", expectedCustom, custom)
+	}
+	for i := range expectedCustom {
+		if custom[i] != expectedCustom[i] {
+			t.Fatalf("index %d: expected %d, got %d", i, expectedCustom[i], custom[i])
+		}
+	}
+
+	// Custom inválido faz fallback para feedMealsPerDay; feedMealsPerDay <= 0 assume 1
+	fallback := ResolveMealMinutes(0, []int{-1, 1440})
+	if len(fallback) != 1 || fallback[0] != 720 {
+		t.Fatalf("expected fallback [720], got %v", fallback)
+	}
+}
+
+func TestIsMealMinute(t *testing.T) {
+	meals := []int{420, 900}
+	if !isMealMinute(420, meals) {
+		t.Fatal("expected minute 420 to be a meal minute")
+	}
+	if !isMealMinute(1440+900, meals) {
+		t.Fatal("expected day-wrapped minute 2340 to match 900")
+	}
+	if isMealMinute(421, meals) {
+		t.Fatal("expected minute 421 not to be a meal minute")
+	}
+	if isMealMinute(420, nil) {
+		t.Fatal("expected empty meal schedule to return false")
+	}
+}
+
+func TestAdvanceDigestionPools_MassConservationAndLag(t *testing.T) {
+	params := DefaultBiologyParams()
+	state := SimulationState{
+		TempC:     28.0,
+		GutFeedKg: 1.0,
+	}
+
+	var totalSda, totalTan float64
+	var peakSdaMin, peakTanMin int
+	var maxSda, maxTan float64
+
+	// Janela de 36h (2160 minutos) a 28°C -> convergência >= 99%
+	for m := 1; m <= 2160; m++ {
+		var sdaProc, tanProc float64
+		state, sdaProc, tanProc = advanceDigestionPools(state, params)
+		totalSda += sdaProc
+		totalTan += tanProc
+		if sdaProc > maxSda {
+			maxSda = sdaProc
+			peakSdaMin = m
+		}
+		if tanProc > maxTan {
+			maxTan = tanProc
+			peakTanMin = m
+		}
+	}
+
+	if totalSda < 0.99 || totalSda > 1.0001 {
+		t.Fatalf("expected SDA processed mass in [0.99, 1.0], got %.6f", totalSda)
+	}
+	if totalTan < 0.99 || totalTan > 1.0001 {
+		t.Fatalf("expected TAN processed mass in [0.99, 1.0], got %.6f", totalTan)
+	}
+	if peakSdaMin >= peakTanMin {
+		t.Fatalf("expected O2 peak (%d min) before TAN peak (%d min)", peakSdaMin, peakTanMin)
+	}
+	if peakSdaMin < 120 || peakSdaMin > 240 {
+		t.Fatalf("expected O2 peak between 2h-4h (120-240 min), got %d min", peakSdaMin)
+	}
+	if peakTanMin < 180 || peakTanMin > 360 {
+		t.Fatalf("expected TAN peak between 3h-6h (180-360 min), got %d min", peakTanMin)
+	}
+}
+
+func TestAdvanceDigestionPools_TemperatureModulation(t *testing.T) {
+	params := DefaultBiologyParams()
+	runPeak := func(tempC float64) (int, float64) {
+		state := SimulationState{TempC: tempC, GutFeedKg: 1.0}
+		peakMin, maxRate := 0, 0.0
+		for m := 1; m <= 720; m++ {
+			var sdaProc float64
+			state, sdaProc, _ = advanceDigestionPools(state, params)
+			if sdaProc > maxRate {
+				maxRate = sdaProc
+				peakMin = m
+			}
+		}
+		return peakMin, maxRate
+	}
+
+	coldPeakMin, coldMax := runPeak(24.0)
+	warmPeakMin, warmMax := runPeak(30.0)
+	if warmPeakMin >= coldPeakMin {
+		t.Fatalf("expected warmer temp (30C peak=%d) to peak earlier than 24C (peak=%d)", warmPeakMin, coldPeakMin)
+	}
+	if warmMax <= coldMax {
+		t.Fatalf("expected warmer temp (30C max=%.6f) to have higher peak than 24C (max=%.6f)", warmMax, coldMax)
+	}
+}
+
+func TestStepMinute_HypoxiaRejectsMealAndStopsGrowth(t *testing.T) {
+	input := RunInput{
+		RunID:                "hypoxia-meal-test",
+		FishCount:            1000,
+		AvgWeightGrams:       500,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		FeedMealsPerDay:      1, // dispara no minuto 720 (12h00)
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+	state.OdMgL = 2.5
+	state.AerationActive = false
+	initialWeight := state.AvgWeightGrams
+
+	state = StepMinute(state, input, params, 720, 0)
+	if state.GutFeedKg != 0 {
+		t.Fatalf("expected GutFeedKg == 0 in hypoxia, got %v", state.GutFeedKg)
+	}
+	if state.UneatenFeedKg <= 0 {
+		t.Fatalf("expected immediate UneatenFeedKg > 0 in hypoxia, got %v", state.UneatenFeedKg)
+	}
+	if state.AvgWeightGrams != initialWeight {
+		t.Fatalf("expected no growth in hypoxia, got %v -> %v", initialWeight, state.AvgWeightGrams)
+	}
+}
+
+func TestStepMinute_ZeroFeedGuardNoNaN(t *testing.T) {
+	input := RunInput{
+		FishCount:            100,
+		AvgWeightGrams:       100,
+		TankVolumeM3:         5,
+		TotalSystemVolumeM3:  6,
+		DailyFeedRatePercent: 0,
+		FeedMealsPerDay:      2,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+	state = StepMinute(state, input, params, 420, 0)
+	if math.IsNaN(state.AvgWeightGrams) || math.IsNaN(state.OdMgL) || math.IsNaN(state.TanMgL) {
+		t.Fatalf("unexpected NaN in state: %+v", state)
+	}
+}
+
+func TestStepMinute_MealFrequencyFlattensPeaks(t *testing.T) {
+	runDay := func(meals int) (minOD, maxTAN float64) {
+		input := RunInput{
+			FishCount:            1000,
+			AvgWeightGrams:       600,
+			TankVolumeM3:         10,
+			TotalSystemVolumeM3:  13.33,
+			AerationCapacity:     0.6,
+			RecirculationFlowM3h: 13.33,
+			FreshWaterFlowM3h:    0.1889,
+			WaterTempCelsius:     28.0,
+			PH:                   7.2,
+			AlkalinityMgLCaCO3:   90.0,
+			DailyFeedRatePercent: 3.0,
+			FeedMealsPerDay:      meals,
+			ProteinPercent:       32.0,
+		}
+		params := DefaultBiologyParams()
+		state := NewInitialState(input)
+		minOD = state.OdMgL
+		for m := 0; m < 1440; m++ {
+			state = StepMinute(state, input, params, m, 0)
+			if state.OdMgL < minOD {
+				minOD = state.OdMgL
+			}
+			if state.TanMgL > maxTAN {
+				maxTAN = state.TanMgL
+			}
+		}
+		return minOD, maxTAN
+	}
+
+	minOD1, maxTAN1 := runDay(1)
+	minOD6, maxTAN6 := runDay(6)
+	if minOD1 >= minOD6 {
+		t.Fatalf("expected 1x/day minOD (%.3f) < 6x/day minOD (%.3f)", minOD1, minOD6)
+	}
+	if maxTAN1 <= maxTAN6 {
+		t.Fatalf("expected 1x/day maxTAN (%.4f) > 6x/day maxTAN (%.4f)", maxTAN1, maxTAN6)
+	}
+}
+
+func TestNextScheduledMealAndSuppressMeal(t *testing.T) {
+	nextMin, minOfDay, ok := NextScheduledMeal(421, 1440, []int{420, 900})
+	if !ok || nextMin != 900 || minOfDay != 900 {
+		t.Fatalf("expected (900, 900, true), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	nextMin, minOfDay, ok = NextScheduledMeal(901, 1440, []int{420, 900})
+	if ok || nextMin != 0 || minOfDay != 0 {
+		t.Fatalf("expected (0, 0, false), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	nextMin, minOfDay, ok = NextScheduledMeal(901, 2000, []int{420, 900})
+	if !ok || nextMin != 1860 || minOfDay != 420 {
+		t.Fatalf("expected (1860, 420, true), got (%d, %d, %v)", nextMin, minOfDay, ok)
+	}
+
+	input := RunInput{
+		RunID:                "suppress-meal-test",
+		FishCount:            1000,
+		AvgWeightGrams:       500,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		DailyFeedRatePercent: 3.0,
+		MealMinutesOfDay:     []int{420, 900},
+		ProteinPercent:       28.0,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	nextState, outcome := StepMinuteWithMealControl(state, input, params, 420, 0, true)
+	if !outcome.Triggered || !outcome.Cancelled || outcome.MinuteOfDay != 420 || outcome.PlannedFeedKg <= 0 {
+		t.Fatalf("unexpected outcome when meal suppressed: %+v", outcome)
+	}
+	if nextState.GutFeedKg != 0 {
+		t.Fatalf("expected GutFeedKg == 0 when meal suppressed, got %v", nextState.GutFeedKg)
+	}
+	if nextState.CumulativeFeedKg != 0 {
+		t.Fatalf("expected CumulativeFeedKg == 0 when meal suppressed, got %v", nextState.CumulativeFeedKg)
+	}
+}
+
+func TestNewInitialState_SetsTargetTempC(t *testing.T) {
+	state := NewInitialState(RunInput{
+		TankVolumeM3:     10.0,
+		WaterTempCelsius: 29.5,
+		FishCount:        100,
+		AvgWeightGrams:   50,
+	})
+	if state.TempC != 29.5 || state.TargetTempC != 29.5 {
+		t.Fatalf("expected TempC and TargetTempC = 29.5, got TempC=%v TargetTempC=%v", state.TempC, state.TargetTempC)
+	}
+}
+
+func TestStepTemperature_GradualCooling10m3(t *testing.T) {
+	input := RunInput{TankVolumeM3: 10.0}
+	state := SimulationState{TempC: 30.0, TargetTempC: 18.0}
+
+	next := stepTemperature(state, input)
+	delta := next.TempC - state.TempC
+
+	// Esperado ~ -0.0083 °C/min no primeiro minuto para 10 m³ (30 -> 18 °C)
+	if delta >= -0.0075 || delta <= -0.0095 {
+		t.Fatalf("expected first-minute delta around -0.0083 °C, got %v (TempC=%v)", delta, next.TempC)
+	}
+	if next.TargetTempC != 18.0 {
+		t.Fatalf("expected TargetTempC to remain 18.0, got %v", next.TargetTempC)
+	}
+
+	// Convergência prolongada sem overshoot
+	cur := state
+	for i := 0; i < 60*72; i++ {
+		cur = stepTemperature(cur, input)
+	}
+	if cur.TempC < 18.0 || cur.TempC > 18.5 {
+		t.Fatalf("expected TempC to converge near 18.0 without overshoot, got %v", cur.TempC)
+	}
+}
+
+func TestStepTemperature_ZeroTargetFallbackDoesNotDrift(t *testing.T) {
+	input := RunInput{TankVolumeM3: 10.0}
+	state := SimulationState{TempC: 27.0} // TargetTempC omitido (0)
+
+	next := stepTemperature(state, input)
+	if next.TempC != 27.0 {
+		t.Fatalf("expected TempC to remain 27.0 when TargetTempC is zero, got %v", next.TempC)
 	}
 }

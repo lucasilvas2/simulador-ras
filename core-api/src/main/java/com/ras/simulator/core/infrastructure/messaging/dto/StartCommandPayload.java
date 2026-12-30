@@ -42,8 +42,34 @@ public record StartCommandPayload(
             double alkalinityMgLCaCO3,
             double dailyFeedRatePercent,
             int feedMealsPerDay,
-            double proteinPercent
+            double proteinPercent,
+            List<Integer> mealMinutesOfDay
     ) {
+        /**
+         * Construtor retrocompatível para payloads sem horários customizados de alimentação.
+         */
+        public BatchPayload(
+                int fishCount,
+                double initialAvgWeightGrams,
+                double waterTempCelsius,
+                double ph,
+                double alkalinityMgLCaCO3,
+                double dailyFeedRatePercent,
+                int feedMealsPerDay,
+                double proteinPercent
+        ) {
+            this(
+                    fishCount,
+                    initialAvgWeightGrams,
+                    waterTempCelsius,
+                    ph,
+                    alkalinityMgLCaCO3,
+                    dailyFeedRatePercent,
+                    feedMealsPerDay,
+                    proteinPercent,
+                    null
+            );
+        }
     }
 
     /**

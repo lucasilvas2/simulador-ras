@@ -29,6 +29,7 @@ type BatchConfig struct {
 	AlkalinityMgLCaCO3    float64 `json:"alkalinityMgLCaCO3"`
 	DailyFeedRatePercent  float64 `json:"dailyFeedRatePercent"`
 	FeedMealsPerDay       int     `json:"feedMealsPerDay"`
+	MealMinutesOfDay      []int   `json:"mealMinutesOfDay,omitempty"`
 	ProteinPercent        float64 `json:"proteinPercent"`
 }
 

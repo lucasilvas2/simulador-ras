@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -54,4 +55,72 @@ func TestContracts_JSONSerialization(t *testing.T) {
 	if err != nil || len(rawAlert) == 0 {
 		t.Fatalf("marshal alert failed: %v", err)
 	}
+}
+
+func TestStartCommandUnmarshalMealMinutesOfDay(t *testing.T) {
+	t.Run("with mealMinutesOfDay", func(t *testing.T) {
+		payload := `{
+			"eventId": "e-start-1",
+			"runId": "r1",
+			"occurredAt": "2026-12-29T19:00:00Z",
+			"schemaVersion": "1.0",
+			"tank": {"volumeM3": 100},
+			"batch": {
+				"fishCount": 5000,
+				"initialAvgWeightGrams": 120,
+				"dailyFeedRatePercent": 3.0,
+				"feedMealsPerDay": 2,
+				"mealMinutesOfDay": [480, 1080],
+				"proteinPercent": 32
+			},
+			"simulation": {"durationSimulatedMinutes": 1440, "initialSpeedMultiplier": 1}
+		}`
+
+		var cmd StartCommand
+		if err := json.Unmarshal([]byte(payload), &cmd); err != nil {
+			t.Fatalf("unmarshal start command failed: %v", err)
+		}
+		want := []int{480, 1080}
+		if !slices.Equal(cmd.Batch.MealMinutesOfDay, want) {
+			t.Fatalf("got MealMinutesOfDay=%v, want %v", cmd.Batch.MealMinutesOfDay, want)
+		}
+	})
+
+	t.Run("without mealMinutesOfDay", func(t *testing.T) {
+		payload := `{
+			"eventId": "e-start-2",
+			"runId": "r2",
+			"occurredAt": "2026-12-29T19:00:00Z",
+			"schemaVersion": "1.0",
+			"tank": {"volumeM3": 100},
+			"batch": {
+				"fishCount": 5000,
+				"initialAvgWeightGrams": 120,
+				"dailyFeedRatePercent": 3.0,
+				"feedMealsPerDay": 2,
+				"proteinPercent": 32
+			},
+			"simulation": {"durationSimulatedMinutes": 1440, "initialSpeedMultiplier": 1}
+		}`
+
+		var cmd StartCommand
+		if err := json.Unmarshal([]byte(payload), &cmd); err != nil {
+			t.Fatalf("unmarshal start command failed: %v", err)
+		}
+		if cmd.Batch.MealMinutesOfDay != nil {
+			t.Fatalf("got MealMinutesOfDay=%v, want nil", cmd.Batch.MealMinutesOfDay)
+		}
+	})
+
+	t.Run("with null mealMinutesOfDay", func(t *testing.T) {
+		payload := `{"runId":"run-3","batch":{"fishCount":100,"feedMealsPerDay":4,"mealMinutesOfDay":null}}`
+
+		var cmd StartCommand
+		if err := json.Unmarshal([]byte(payload), &cmd); err != nil {
+			t.Fatalf("unmarshal start command failed: %v", err)
+		}
+		if cmd.Batch.MealMinutesOfDay != nil {
+			t.Fatalf("got MealMinutesOfDay=%v, want nil", cmd.Batch.MealMinutesOfDay)
+		}
+	})
 }

@@ -75,7 +75,7 @@ describe('InterventionPanel', () => {
     });
   });
 
-  it('exibe Estado dos eventos (física real) com OVERFEEDING irreversível, Religar aeração e Ajustar °C', async () => {
+  it('não exibe bloco Estado dos eventos nem OVERFEEDING, mas mantém controles rápidos de reversão ativa (Religar aeração e Ajustar °C)', async () => {
     const interveneSpy = vi.spyOn(runsApi, 'intervene').mockResolvedValue(undefined);
 
     const events: RunEvent[] = [
@@ -128,11 +128,10 @@ describe('InterventionPanel', () => {
       />
     );
 
-    expect(screen.getByText(/estado dos eventos \(física real\)/i)).toBeInTheDocument();
-
-    // OVERFEEDING deve aparecer como irreversível e sem botão de desfazer
-    expect(screen.getByText(/irreversível/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /desfazer/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/estado dos eventos/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nenhum evento aplicado até o momento/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/irreversível/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/superalimentação/i)).not.toBeInTheDocument();
 
     // TEMP_CHANGE oferece "Ajustar °C" que muda para a aba Temp. (°C)
     const adjustTempBtn = screen.getByRole('button', { name: /ajustar °c/i });
@@ -148,5 +147,18 @@ describe('InterventionPanel', () => {
         action: 'RESTORE_AERATION',
       });
     });
+  });
+
+  it('não exibe mensagem de vazio quando não há eventos ativos', () => {
+    render(
+      <InterventionPanel
+        runId="run-1"
+        runStatus="RUNNING"
+        events={[]}
+      />
+    );
+
+    expect(screen.queryByText(/estado dos eventos/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nenhum evento aplicado até o momento/i)).not.toBeInTheDocument();
   });
 });

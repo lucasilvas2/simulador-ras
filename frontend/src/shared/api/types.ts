@@ -14,6 +14,7 @@ export interface BatchConfig {
   alkalinityMgLCaCO3: number;
   dailyFeedRatePercent: number;
   feedMealsPerDay: number;
+  mealMinutesOfDay?: number[] | null;
   proteinPercent: number;
 }
 
@@ -179,8 +180,14 @@ export interface ControlRunRequest {
   speedMultiplier?: number | null;
 }
 
+export type InterveneAction =
+  | 'INJECT'
+  | 'RESTORE_AERATION'
+  | 'CANCEL_SCHEDULED'
+  | 'CANCEL_NEXT_MEAL';
+
 export interface InterveneRunRequest {
-  action: string;
+  action: InterveneAction | string;
   eventType?: string | null;
   targetEventId?: string | null;
   params?: Record<string, unknown> | null;
