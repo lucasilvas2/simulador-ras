@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { TelemetryPoint } from '../api/types';
+import type { RunEvent, TelemetryPoint } from '../api/types';
 import { TelemetryCharts } from './TelemetryCharts';
 
 vi.mock('recharts', () => ({
@@ -266,5 +266,123 @@ describe('TelemetryCharts', () => {
     expect(minutes).toContain(422);
     expect(minutes).toContain(432);
     expect(minutes).toContain(661);
+  });
+
+  it('derives faultWindows and eventMarkers automatically when events prop is provided', () => {
+    const spanPoints: TelemetryPoint[] = [
+      { ...pts[0], simulatedMinute: 0 },
+      { ...pts[0], simulatedMinute: 120 },
+    ];
+    const events: RunEvent[] = [
+      {
+        id: 'e1',
+        eventId: 'ev1',
+        runId: 'r1',
+        simulatedMinute: 30,
+        kind: 'AERATION_OFF',
+        action: 'AERATION_OFF',
+        status: 'APPLIED',
+        targetEventId: null,
+        details: { durationMinutes: 20 },
+        reason: null,
+        occurredAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'e2',
+        eventId: 'ev2',
+        runId: 'r1',
+        simulatedMinute: 90,
+        kind: 'MEAL_FEED',
+        action: 'MEAL_FEED',
+        status: 'APPLIED',
+        targetEventId: null,
+        details: {},
+        reason: null,
+        occurredAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    render(
+      <TelemetryCharts
+        points={spanPoints}
+        visibleCharts={['biomass']}
+        events={events}
+        currentMinute={120}
+      />
+    );
+
+    const areas = screen.getAllByTestId('reference-area');
+    expect(areas).toHaveLength(1);
+    expect(areas[0]).toHaveAttribute('data-label', '⚡ Queda de Energia');
+
+    const lines = screen.getAllByTestId('reference-line');
+    expect(lines.some((l) => l.getAttribute('data-x') === '30')).toBe(true);
+    expect(
+      lines.some(
+        (l) =>
+          l.getAttribute('data-x') === '90' &&
+          l.getAttribute('data-label') === '🍽️ 01h30'
+      )
+    ).toBe(true);
+  });
+
+  it('toggles markers and faultWindows visibility when allowToggleMarkers is true', () => {
+    const spanPoints: TelemetryPoint[] = [
+      { ...pts[0], simulatedMinute: 0 },
+      { ...pts[0], simulatedMinute: 120 },
+    ];
+    const events: RunEvent[] = [
+      {
+        id: 'e1',
+        eventId: 'ev1',
+        runId: 'r1',
+        simulatedMinute: 30,
+        kind: 'AERATION_OFF',
+        action: 'AERATION_OFF',
+        status: 'APPLIED',
+        targetEventId: null,
+        details: { durationMinutes: 20 },
+        reason: null,
+        occurredAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'e2',
+        eventId: 'ev2',
+        runId: 'r1',
+        simulatedMinute: 90,
+        kind: 'MEAL_FEED',
+        action: 'MEAL_FEED',
+        status: 'APPLIED',
+        targetEventId: null,
+        details: {},
+        reason: null,
+        occurredAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    render(
+      <TelemetryCharts
+        points={spanPoints}
+        visibleCharts={['biomass']}
+        events={events}
+        currentMinute={120}
+        allowToggleMarkers
+      />
+    );
+
+    const toggleBtn = screen.getByRole('button', { name: /Marcadores/i });
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByTestId('reference-area')).toHaveLength(1);
+    expect(screen.getAllByTestId('reference-line').length).toBeGreaterThan(0);
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryAllByTestId('reference-area')).toHaveLength(0);
+    expect(screen.queryAllByTestId('reference-line')).toHaveLength(0);
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByTestId('reference-area')).toHaveLength(1);
+    expect(screen.getAllByTestId('reference-line').length).toBeGreaterThan(0);
   });
 });

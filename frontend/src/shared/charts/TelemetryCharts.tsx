@@ -14,25 +14,23 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { TelemetryPoint } from '../api/types';
+import type { RunEvent, TelemetryPoint } from '../api/types';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import {
+  deriveEventMarkers,
+  deriveFaultWindows,
+  type FaultWindow,
+  type TelemetryEventMarker,
+} from './telemetryMarkers';
 
-export interface FaultWindow {
-  startMinute: number;
-  endMinute: number;
-  label: string;
-}
-
-export interface TelemetryEventMarker {
-  minute: number;
-  label: string;
-  kind: string;
-}
+export type { FaultWindow, TelemetryEventMarker };
 
 export type TelemetryChartKey = 'od' | 'biomass' | 'ammonia';
 
@@ -41,6 +39,9 @@ export interface TelemetryChartsProps {
   syncId?: string;
   faultWindows?: FaultWindow[];
   eventMarkers?: TelemetryEventMarker[];
+  events?: RunEvent[];
+  currentMinute?: number;
+  allowToggleMarkers?: boolean;
   visibleCharts?: TelemetryChartKey[];
   compact?: boolean;
 }
@@ -53,6 +54,22 @@ function formatHourTick(minute: number): string {
   const hours = Math.floor(minute / 60);
   const mins = minute % 60;
   return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
+}
+
+function formatTooltipValue(
+  value: number | string | ReadonlyArray<number | string> | undefined,
+  _name: string | number | undefined,
+  item: { dataKey?: unknown }
+): string {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) {
+    return value !== undefined ? String(value) : '';
+  }
+  const decimals = item?.dataKey === 'nh3MgL' ? 3 : 2;
+  return num.toLocaleString('pt-BR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 }
 
 function renderFaultWindows(
@@ -146,13 +163,34 @@ function renderEventMarkers(
 export function TelemetryCharts({
   points,
   syncId = 'ras-live',
-  faultWindows = [],
-  eventMarkers = [],
+  faultWindows,
+  eventMarkers,
+  events,
+  currentMinute,
+  allowToggleMarkers = false,
   visibleCharts = ['od', 'biomass', 'ammonia'],
   compact = false,
 }: TelemetryChartsProps) {
   const chartHeightClass = compact ? 'h-44' : 'h-56';
   const [windowRange, setWindowRange] = useState<[number, number] | null>(null);
+  const [showMarkers, setShowMarkers] = useState(true);
+
+  const lastPointMinute =
+    points.length > 0 ? points[points.length - 1].simulatedMinute : 0;
+
+  const resolvedFaultWindows = useMemo(
+    () =>
+      faultWindows ??
+      (events
+        ? deriveFaultWindows(events, currentMinute ?? lastPointMinute)
+        : []),
+    [faultWindows, events, currentMinute, lastPointMinute]
+  );
+
+  const resolvedEventMarkers = useMemo(
+    () => eventMarkers ?? (events ? deriveEventMarkers(events) : []),
+    [eventMarkers, events]
+  );
 
   const chartData: ChartPoint[] = useMemo(
     () =>
@@ -177,13 +215,13 @@ export function TelemetryCharts({
 
   const importantMinutes = useMemo(() => {
     const set = new Set<number>();
-    for (const m of eventMarkers) set.add(m.minute);
-    for (const w of faultWindows) {
+    for (const m of resolvedEventMarkers) set.add(m.minute);
+    for (const w of resolvedFaultWindows) {
       set.add(w.startMinute);
       set.add(w.endMinute);
     }
     return set;
-  }, [eventMarkers, faultWindows]);
+  }, [resolvedEventMarkers, resolvedFaultWindows]);
 
   const visibleData = useMemo(() => {
     if (chartData.length === 0) return [];
@@ -213,22 +251,22 @@ export function TelemetryCharts({
 
   const visibleFaultWindows = useMemo(
     () =>
-      faultWindows
+      resolvedFaultWindows
         .filter((w) => w.endMinute >= firstMinute && w.startMinute <= lastMinute)
         .map((w) => ({
           ...w,
           startMinute: Math.max(firstMinute, w.startMinute),
           endMinute: Math.min(lastMinute, w.endMinute),
         })),
-    [faultWindows, firstMinute, lastMinute]
+    [resolvedFaultWindows, firstMinute, lastMinute]
   );
 
   const visibleEventMarkers = useMemo(
     () =>
-      eventMarkers.filter(
+      resolvedEventMarkers.filter(
         (m) => m.minute >= firstMinute && m.minute <= lastMinute
       ),
-    [eventMarkers, firstMinute, lastMinute]
+    [resolvedEventMarkers, firstMinute, lastMinute]
   );
 
   const maxOd = useMemo(() => {
@@ -358,10 +396,16 @@ export function TelemetryCharts({
   const showOd = visibleCharts.includes('od');
   const showBiomass = visibleCharts.includes('biomass');
   const showAmmonia = visibleCharts.includes('ammonia');
+  const hasMarkers =
+    resolvedEventMarkers.length > 0 || resolvedFaultWindows.length > 0;
+  const showMarkerToggle = allowToggleMarkers && hasMarkers;
+  const showControlsBar = totalLen >= 10 || showMarkerToggle;
+  const displayedFaultWindows = showMarkers ? visibleFaultWindows : [];
+  const displayedEventMarkers = showMarkers ? visibleEventMarkers : [];
 
   return (
     <div className={compact ? 'ras-fade-in space-y-3' : 'ras-fade-in space-y-4'}>
-      {totalLen >= 10 && (
+      {showControlsBar && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-default bg-bg-surface px-3 py-1.5 text-xs">
           <span className="font-mono text-text-secondary">
             {isZoomed
@@ -370,74 +414,96 @@ export function TelemetryCharts({
           </span>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {isZoomed && (
+            {totalLen >= 10 && (
               <>
+                {isZoomed && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-label="Mover janela para trás"
+                      disabled={startIdx === 0}
+                      onClick={() => handlePan(-1)}
+                      className="h-7 px-2"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
+                    </Button>
+                    <input
+                      type="range"
+                      aria-label="Navegar na linha do tempo"
+                      min={0}
+                      max={Math.max(0, totalLen - currentSpan)}
+                      value={startIdx}
+                      onChange={(e) => handlePanSlider(Number(e.target.value))}
+                      className="h-1.5 w-24 cursor-pointer accent-brand-primary sm:w-32"
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-label="Mover janela para frente"
+                      disabled={endIdx >= totalLen - 1}
+                      onClick={() => handlePan(1)}
+                      className="h-7 px-2"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden={true} />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-label="Diminuir zoom"
+                      onClick={handleZoomOut}
+                      className="h-7 px-2"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" aria-hidden={true} />
+                    </Button>
+                  </>
+                )}
+
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
-                  aria-label="Mover janela para trás"
-                  disabled={startIdx === 0}
-                  onClick={() => handlePan(-1)}
+                  aria-label="Aumentar zoom"
+                  disabled={currentSpan <= minZoomSpan}
+                  onClick={handleZoomIn}
                   className="h-7 px-2"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
+                  <ZoomIn className="h-3.5 w-3.5" aria-hidden={true} />
                 </Button>
-                <input
-                  type="range"
-                  aria-label="Navegar na linha do tempo"
-                  min={0}
-                  max={Math.max(0, totalLen - currentSpan)}
-                  value={startIdx}
-                  onChange={(e) => handlePanSlider(Number(e.target.value))}
-                  className="h-1.5 w-24 cursor-pointer accent-brand-primary sm:w-32"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  aria-label="Mover janela para frente"
-                  disabled={endIdx >= totalLen - 1}
-                  onClick={() => handlePan(1)}
-                  className="h-7 px-2"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden={true} />
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  aria-label="Diminuir zoom"
-                  onClick={handleZoomOut}
-                  className="h-7 px-2"
-                >
-                  <ZoomOut className="h-3.5 w-3.5" aria-hidden={true} />
-                </Button>
+
+                {isZoomed && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setWindowRange(null)}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden={true} />
+                    <span>Ver tudo</span>
+                  </Button>
+                )}
               </>
             )}
 
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-label="Aumentar zoom"
-              disabled={currentSpan <= minZoomSpan}
-              onClick={handleZoomIn}
-              className="h-7 px-2"
-            >
-              <ZoomIn className="h-3.5 w-3.5" aria-hidden={true} />
-            </Button>
-
-            {isZoomed && (
+            {showMarkerToggle && (
               <Button
                 type="button"
-                variant="secondary"
+                variant={showMarkers ? 'primary' : 'secondary'}
                 size="sm"
-                onClick={() => setWindowRange(null)}
+                aria-pressed={showMarkers}
+                onClick={() => setShowMarkers((prev) => !prev)}
                 className="h-7 px-2.5 text-xs"
               >
-                <RotateCcw className="h-3 w-3" aria-hidden={true} />
-                <span>Ver tudo</span>
+                {showMarkers ? (
+                  <Eye className="h-3 w-3" aria-hidden={true} />
+                ) : (
+                  <EyeOff className="h-3 w-3" aria-hidden={true} />
+                )}
+                <span>Marcadores</span>
               </Button>
             )}
           </div>
@@ -460,14 +526,14 @@ export function TelemetryCharts({
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(visibleEventMarkers, 'od', totalSpanMinutes)}
+                {renderEventMarkers(displayedEventMarkers, 'od', totalSpanMinutes)}
                 <ReferenceArea
                   y1={0}
                   y2={3}
                   fill="var(--status-critical-bg)"
                   fillOpacity={0.75}
                 />
-                {renderFaultWindows(visibleFaultWindows, 'od', totalSpanMinutes)}
+                {renderFaultWindows(displayedFaultWindows, 'od', totalSpanMinutes)}
                 <ReferenceLine
                   y={5}
                   stroke="var(--status-stable-fg)"
@@ -508,6 +574,7 @@ export function TelemetryCharts({
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
+                  formatter={formatTooltipValue}
                   labelFormatter={(label) =>
                     `Tempo simulado: ${formatHourTick(Number(label))}`
                   }
@@ -545,8 +612,8 @@ export function TelemetryCharts({
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(visibleEventMarkers, 'bio', totalSpanMinutes)}
-                {renderFaultWindows(visibleFaultWindows, 'bio', totalSpanMinutes)}
+                {renderEventMarkers(displayedEventMarkers, 'bio', totalSpanMinutes)}
+                {renderFaultWindows(displayedFaultWindows, 'bio', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}
@@ -574,6 +641,7 @@ export function TelemetryCharts({
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
+                  formatter={formatTooltipValue}
                   labelFormatter={(label) =>
                     `Tempo simulado: ${formatHourTick(Number(label))}`
                   }
@@ -622,8 +690,8 @@ export function TelemetryCharts({
                   stroke="var(--border-default)"
                   strokeDasharray="3 3"
                 />
-                {renderEventMarkers(visibleEventMarkers, 'nh3', totalSpanMinutes)}
-                {renderFaultWindows(visibleFaultWindows, 'nh3', totalSpanMinutes)}
+                {renderEventMarkers(displayedEventMarkers, 'nh3', totalSpanMinutes)}
+                {renderFaultWindows(displayedFaultWindows, 'nh3', totalSpanMinutes)}
                 <XAxis
                   dataKey="simulatedMinute"
                   tickFormatter={formatHourTick}
@@ -649,6 +717,7 @@ export function TelemetryCharts({
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
+                  formatter={formatTooltipValue}
                   labelFormatter={(label) =>
                     `Tempo simulado: ${formatHourTick(Number(label))}`
                   }
