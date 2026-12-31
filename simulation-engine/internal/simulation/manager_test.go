@@ -3,6 +3,7 @@ package simulation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -69,4 +70,41 @@ func TestRunManager_DispatchTimeoutOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_ = mgr.Dispatch(ctx, "missing", RunCommand{Kind: "CONTROL", Action: "PAUSE"})
+}
+
+func TestRunManager_FinishedCap(t *testing.T) {
+	mgr := NewRunManager()
+	ctx := context.Background()
+	const extra = 5
+	total := maxFinishedRuns + extra
+
+	noopRunner := func(_ context.Context, _ RunInput, _ <-chan RunCommand) {}
+
+	for i := 0; i < total; i++ {
+		runID := fmt.Sprintf("run-%d", i)
+		if err := mgr.StartWithRunner(ctx, RunInput{RunID: runID}, noopRunner); err != nil {
+			t.Fatalf("unexpected start error for %s: %v", runID, err)
+		}
+		mgr.Wait()
+	}
+
+	if len(mgr.finished) != maxFinishedRuns {
+		t.Fatalf("expected finished map len %d, got %d", maxFinishedRuns, len(mgr.finished))
+	}
+
+	for i := 0; i < extra; i++ {
+		runID := fmt.Sprintf("run-%d", i)
+		err := mgr.Dispatch(ctx, runID, RunCommand{Kind: "CONTROL", Action: "PAUSE"})
+		if !errors.Is(err, ErrRunNotFound) {
+			t.Fatalf("expected evicted run %s to return ErrRunNotFound, got %v", runID, err)
+		}
+	}
+
+	for _, idx := range []int{extra, total - 1} {
+		runID := fmt.Sprintf("run-%d", idx)
+		err := mgr.Dispatch(ctx, runID, RunCommand{Kind: "CONTROL", Action: "PAUSE"})
+		if !errors.Is(err, ErrRunFinished) {
+			t.Fatalf("expected retained run %s to return ErrRunFinished, got %v", runID, err)
+		}
+	}
 }

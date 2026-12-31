@@ -13,8 +13,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ras_password}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
-      RABBITMQ_USER: ${RABBITMQ_USER:-ras_user}
-      RABBITMQ_PASS: ${RABBITMQ_PASS:-ras_password}
+      RABBITMQ_USER: ${RABBITMQ_CORE_USER:-core_api}
+      RABBITMQ_PASS: ${RABBITMQ_CORE_PASS:-core_api_password}
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,7 +30,7 @@ services:
       dockerfile: Dockerfile
     container_name: simulador-ras-simulation-engine
     environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ras_user}:${RABBITMQ_PASS:-ras_password}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_ENGINE_USER:-simulation_engine}:${RABBITMQ_ENGINE_PASS:-engine_password}@rabbitmq:5672/
       REDIS_ADDR: redis:6379
       ALERT_DEDUP_TTL_SECONDS: ${ALERT_DEDUP_TTL_SECONDS:-30}
     depends_on:

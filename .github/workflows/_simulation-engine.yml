@@ -26,6 +26,10 @@ jobs:
         working-directory: simulation-engine
         run: go vet ./...
 
+      - name: Run govulncheck
+        working-directory: simulation-engine
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
       - name: Run tests with race detector and coverage
         working-directory: simulation-engine
         run: go test -race -coverprofile=coverage.out ./...

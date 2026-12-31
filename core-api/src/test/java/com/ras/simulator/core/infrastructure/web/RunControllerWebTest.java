@@ -174,6 +174,15 @@ class RunControllerWebTest {
     }
 
     @Test
+    void shouldReturn400ProblemDetailWhenListRunsLimitExceedsMax() throws Exception {
+        mockMvc.perform(get("/api/runs")
+                        .param("limit", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
     void shouldReturnRunSnapshotAnd404WhenNotFound() throws Exception {
         UUID runId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         UUID tankId = UUID.fromString("11111111-1111-1111-1111-111111111111");

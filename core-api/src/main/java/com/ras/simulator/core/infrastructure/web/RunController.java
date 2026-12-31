@@ -92,8 +92,8 @@ public class RunController {
             @RequestParam(required = false) RunStatus status,
             @RequestParam(required = false) Integer limit
     ) {
-        if (limit != null && limit <= 0) {
-            throw new ValidationException("limit deve ser maior que 0");
+        if (limit != null && (limit <= 0 || limit > 100)) {
+            throw new ValidationException("limit deve estar entre 1 e 100");
         }
         Stream<SimulationRun> stream = listRunsUseCase.execute().stream();
         if (status != null) {

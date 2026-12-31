@@ -1,5 +1,6 @@
 package com.ras.simulator.core.infrastructure.sse;
 
+import com.ras.simulator.core.domain.exception.ConflictException;
 import com.ras.simulator.core.domain.exception.NotFoundException;
 import com.ras.simulator.core.domain.model.BatchConfig;
 import com.ras.simulator.core.domain.model.RunAlert;
@@ -200,6 +201,19 @@ class SseStreamRegistryTest {
                 .extracting(CapturedSseEvent::name)
                 .containsExactly("heartbeat");
         assertThat(closed.events()).isEmpty();
+    }
+
+    @Test
+    void subscribeThrowsConflictWhenActiveEmittersExceedLimit() {
+        UUID runId = UUID.randomUUID();
+        runRepository.save(createRun(runId, RunStatus.RUNNING, null));
+
+        for (int i = 0; i < 10; i++) {
+            registry.subscribe(runId, -1);
+        }
+
+        assertThatThrownBy(() -> registry.subscribe(runId, -1))
+                .isInstanceOf(ConflictException.class);
     }
 
     private static SimulationRun createRun(UUID runId, RunStatus status, SummaryMetrics metrics) {
