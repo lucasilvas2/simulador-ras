@@ -3,8 +3,8 @@ title = "gitleaks config"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Dev-only RabbitMQ password hashes in definitions.json"
 paths = [
-  '''infra/rabbitmq/definitions\.json$'''
+  '''infra/rabbitmq/definitions\.json'''
 ]
