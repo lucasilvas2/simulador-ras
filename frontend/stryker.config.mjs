@@ -4,6 +4,8 @@ export default {
   reporters: ['progress', 'clear-text'],
   testRunner: 'vitest',
   coverageAnalysis: 'perTest',
+  incremental: true,
+  incrementalFile: 'reports/stryker-incremental.json',
   mutate: [
     'src/shared/domain/**/*.ts',
     'src/shared/api/client.ts',

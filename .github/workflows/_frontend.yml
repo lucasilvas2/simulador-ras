@@ -32,5 +32,15 @@ jobs:
       - name: Run Vitest with coverage
         run: npx vitest run --coverage
 
+      - name: Cache Stryker incremental report
+        uses: actions/cache@v4
+        with:
+          path: frontend/reports/stryker-incremental.json
+          key: stryker-${{ github.ref_name }}-${{ hashFiles('frontend/stryker.config.mjs', 'frontend/package-lock.json') }}
+          restore-keys: |
+            stryker-${{ github.base_ref }}-
+            stryker-develop-
+            stryker-
+
       - name: Run Stryker mutation tests
         run: npx stryker run
