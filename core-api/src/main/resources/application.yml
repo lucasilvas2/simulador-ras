@@ -6,6 +6,11 @@ server:
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
 
+app:
+  security:
+    mode: ${APP_SECURITY_MODE:demo}
+    api-key: ${APP_SECURITY_API_KEY:}
+
 spring:
   application:
     name: core-api
