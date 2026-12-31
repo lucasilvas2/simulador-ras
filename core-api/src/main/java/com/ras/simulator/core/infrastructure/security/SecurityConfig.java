@@ -43,12 +43,14 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
-                    auth.requestMatchers(
-                            "/actuator/health",
-                            "/swagger-ui/**",
-                            "/swagger-ui.html",
-                            "/v3/api-docs/**"
-                    ).permitAll();
+                    auth.requestMatchers("/actuator/health").permitAll();
+                    if (!properties.isApiKeyMode()) {
+                        auth.requestMatchers(
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**"
+                        ).permitAll();
+                    }
                     if (properties.isApiKeyMode()) {
                         auth.requestMatchers("/api/**").authenticated();
                     } else {

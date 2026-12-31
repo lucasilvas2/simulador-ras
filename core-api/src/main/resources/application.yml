@@ -45,7 +45,18 @@ spring:
   config:
     activate:
       on-profile: prod
+  datasource:
+    password: ${POSTGRES_PASSWORD}
+  rabbitmq:
+    password: ${RABBITMQ_PASS}
+
+app:
+  security:
+    mode: ${APP_SECURITY_MODE:api-key}
+    api-key: ${APP_SECURITY_API_KEY}
 
 springdoc:
+  api-docs:
+    enabled: false
   swagger-ui:
     enabled: false

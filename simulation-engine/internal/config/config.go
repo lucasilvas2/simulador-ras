@@ -9,6 +9,7 @@ import (
 type Config struct {
 	RabbitMQURL          string
 	RedisAddr            string
+	RedisPassword        string
 	AlertDedupTTLSeconds int
 }
 
@@ -17,6 +18,7 @@ func Load() Config {
 	return Config{
 		RabbitMQURL:          getEnv("RABBITMQ_URL", "amqp://ras_user:ras_password@localhost:5672/"),
 		RedisAddr:            getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisPassword:        getEnv("REDIS_PASSWORD", ""),
 		AlertDedupTTLSeconds: getEnvInt("ALERT_DEDUP_TTL_SECONDS", 30),
 	}
 }

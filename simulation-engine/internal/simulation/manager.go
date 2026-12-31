@@ -6,12 +6,16 @@ import (
 	"sync"
 )
 
-const maxFinishedRuns = 1000
+const (
+	maxFinishedRuns = 1000
+	maxActiveRuns   = 20
+)
 
 var (
-	ErrRunNotFound      = errors.New("simulation run not found")
-	ErrRunFinished      = errors.New("simulation run already finished")
-	ErrRunAlreadyActive = errors.New("simulation run already active")
+	ErrRunNotFound       = errors.New("simulation run not found")
+	ErrRunFinished       = errors.New("simulation run already finished")
+	ErrRunAlreadyActive  = errors.New("simulation run already active")
+	ErrTooManyActiveRuns = errors.New("too many active simulation runs")
 )
 
 type runHandle struct {
@@ -50,6 +54,10 @@ func (m *RunManager) StartWithRunner(ctx context.Context, input RunInput, runner
 	if _, ok := m.active[input.RunID]; ok {
 		m.mu.Unlock()
 		return ErrRunAlreadyActive
+	}
+	if len(m.active) >= maxActiveRuns {
+		m.mu.Unlock()
+		return ErrTooManyActiveRuns
 	}
 
 	handle := &runHandle{

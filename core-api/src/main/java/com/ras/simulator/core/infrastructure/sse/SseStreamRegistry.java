@@ -41,6 +41,7 @@ public class SseStreamRegistry implements StreamPublisher {
     private static final long DRAIN_POLL_INTERVAL_MS = 20L;
     private static final long SSE_TIMEOUT_MS = 1_800_000L;
     private static final int MAX_EMITTERS_PER_RUN = 10;
+    private static final int MAX_GLOBAL_EMITTERS = 100;
 
     private final RunRepository runRepository;
     private final TelemetryRepository telemetryRepository;
@@ -94,6 +95,13 @@ public class SseStreamRegistry implements StreamPublisher {
             sendRunCompleted(emitter, run, totalMinutes);
             emitter.complete();
             return emitter;
+        }
+
+        int totalActiveEmitters = emittersByRun.values().stream()
+                .mapToInt(CopyOnWriteArrayList::size)
+                .sum();
+        if (totalActiveEmitters >= MAX_GLOBAL_EMITTERS) {
+            throw new ConflictException("Limite máximo global de conexões SSE simultâneas atingido");
         }
 
         CopyOnWriteArrayList<SseEmitter> activeEmitters = emittersByRun.computeIfAbsent(

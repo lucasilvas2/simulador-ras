@@ -8,7 +8,6 @@ import com.ras.simulator.core.application.usecase.InterveneRunUseCase;
 import com.ras.simulator.core.application.usecase.ListRunsUseCase;
 import com.ras.simulator.core.domain.exception.ValidationException;
 import com.ras.simulator.core.domain.model.RunStatus;
-import com.ras.simulator.core.domain.model.SimulationRun;
 import com.ras.simulator.core.infrastructure.sse.SseStreamRegistry;
 import com.ras.simulator.core.infrastructure.web.dto.ControlRunRequest;
 import com.ras.simulator.core.infrastructure.web.dto.CreateRunRequest;
@@ -33,7 +32,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 /**
  * Controlador REST e SSE para orquestração do ciclo de vida, controle, intervenção,
@@ -95,14 +93,9 @@ public class RunController {
         if (limit != null && (limit <= 0 || limit > 100)) {
             throw new ValidationException("limit deve estar entre 1 e 100");
         }
-        Stream<SimulationRun> stream = listRunsUseCase.execute().stream();
-        if (status != null) {
-            stream = stream.filter(run -> run.getStatus() == status);
-        }
-        if (limit != null) {
-            stream = stream.limit(limit);
-        }
-        return stream.map(RunSummaryResponse::from).toList();
+        return listRunsUseCase.execute(status, limit).stream()
+                .map(RunSummaryResponse::from)
+                .toList();
     }
 
     @GetMapping("/compare")

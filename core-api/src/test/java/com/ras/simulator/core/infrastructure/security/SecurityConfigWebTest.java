@@ -66,4 +66,10 @@ class SecurityConfigWebTest {
                 .andExpect(header().string("X-Frame-Options", "DENY"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"));
     }
+
+    @Test
+    void deniesSwaggerApiDocsInApiKeyMode() throws Exception {
+        mockMvc.perform(get("/v3/api-docs/test"))
+                .andExpect(status().isForbidden());
+    }
 }

@@ -20,8 +20,9 @@ func main() {
 
 	cfg := config.Load()
 
-	dedup := resilience.NewRedisAlertDeduplicator(
+	dedup := resilience.NewRedisAlertDeduplicatorWithPassword(
 		cfg.RedisAddr,
+		cfg.RedisPassword,
 		time.Duration(cfg.AlertDedupTTLSeconds)*time.Second,
 	)
 	defer func() {

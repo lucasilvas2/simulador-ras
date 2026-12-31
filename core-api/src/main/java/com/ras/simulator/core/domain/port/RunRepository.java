@@ -1,5 +1,6 @@
 package com.ras.simulator.core.domain.port;
 
+import com.ras.simulator.core.domain.model.RunStatus;
 import com.ras.simulator.core.domain.model.SimulationRun;
 
 import java.util.List;
@@ -16,4 +17,6 @@ public interface RunRepository {
     Optional<SimulationRun> findById(UUID id);
 
     List<SimulationRun> findAllOrderByCreatedAtDesc();
+
+    List<SimulationRun> findOrderByCreatedAtDesc(RunStatus status, int limit);
 }
