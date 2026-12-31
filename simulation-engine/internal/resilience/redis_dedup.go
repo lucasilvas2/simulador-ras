@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	defaultRedisTimeout   = 150 * time.Millisecond
-	defaultDedupTTL       = 30 * time.Second
+	defaultRedisTimeout    = 150 * time.Millisecond
+	defaultDedupTTL        = 30 * time.Second
 	defaultFailureCooldown = 1 * time.Second
 )
 
@@ -33,11 +33,17 @@ type RedisAlertDeduplicator struct {
 
 // NewRedisAlertDeduplicator cria um deduplicador de alertas com TTL configurável e timeout curto (150ms).
 func NewRedisAlertDeduplicator(addr string, ttl time.Duration) *RedisAlertDeduplicator {
+	return NewRedisAlertDeduplicatorWithPassword(addr, "", ttl)
+}
+
+// NewRedisAlertDeduplicatorWithPassword cria um deduplicador de alertas com senha Redis, TTL configurável e timeout curto (150ms).
+func NewRedisAlertDeduplicatorWithPassword(addr, password string, ttl time.Duration) *RedisAlertDeduplicator {
 	if ttl <= 0 {
 		ttl = defaultDedupTTL
 	}
 	client := redis.NewClient(&redis.Options{
 		Addr:         addr,
+		Password:     password,
 		MaxRetries:   -1,
 		DialTimeout:  defaultRedisTimeout,
 		ReadTimeout:  defaultRedisTimeout,

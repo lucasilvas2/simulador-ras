@@ -21,10 +21,12 @@ import com.ras.simulator.core.domain.model.SimulationRun;
 import com.ras.simulator.core.domain.model.SummaryMetrics;
 import com.ras.simulator.core.domain.model.Tank;
 import com.ras.simulator.core.domain.model.TelemetryPoint;
+import com.ras.simulator.core.infrastructure.security.SecurityConfig;
 import com.ras.simulator.core.infrastructure.sse.SseStreamRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -51,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Testes WebMvc para {@link RunController} cobrindo endpoints REST, SSE e tratamento RFC 7807.
  */
 @WebMvcTest(RunController.class)
+@Import(SecurityConfig.class)
 class RunControllerWebTest {
 
     @Autowired
@@ -151,16 +154,8 @@ class RunControllerWebTest {
     void shouldListRunsWithOptionalStatusAndLimit() throws Exception {
         UUID tankId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID run1Id = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-        UUID run2Id = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
         SimulationRun completedRun = completedRun(run1Id, "STABLE", tankId, sampleMetrics(5.2, 96.0, 1.32));
-        SimulationRun pendingRun = SimulationRun.createPending(
-                run2Id,
-                "POWER_OUTAGE",
-                tankId,
-                sampleConfig(),
-                Instant.parse("2026-12-28T12:05:00Z")
-        );
-        when(listRunsUseCase.execute()).thenReturn(List.of(pendingRun, completedRun));
+        when(listRunsUseCase.execute(RunStatus.COMPLETED, 1)).thenReturn(List.of(completedRun));
 
         mockMvc.perform(get("/api/runs")
                         .param("status", "COMPLETED")
@@ -171,6 +166,17 @@ class RunControllerWebTest {
                 .andExpect(jsonPath("$[0].id").value(run1Id.toString()))
                 .andExpect(jsonPath("$[0].status").value("COMPLETED"))
                 .andExpect(jsonPath("$[0].name").value("Execução Estável"));
+
+        verify(listRunsUseCase).execute(RunStatus.COMPLETED, 1);
+    }
+
+    @Test
+    void shouldReturn400ProblemDetailWhenListRunsLimitExceedsMax() throws Exception {
+        mockMvc.perform(get("/api/runs")
+                        .param("limit", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400));
     }
 
     @Test

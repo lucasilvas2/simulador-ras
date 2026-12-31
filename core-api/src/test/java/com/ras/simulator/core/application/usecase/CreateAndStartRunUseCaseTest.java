@@ -238,6 +238,14 @@ class CreateAndStartRunUseCaseTest {
         public List<SimulationRun> findAllOrderByCreatedAtDesc() {
             return new ArrayList<>(storage.values());
         }
+
+        @Override
+        public List<SimulationRun> findOrderByCreatedAtDesc(RunStatus status, int limit) {
+            return storage.values().stream()
+                    .filter(run -> status == null || run.getStatus() == status)
+                    .limit(limit)
+                    .toList();
+        }
     }
 
     private static final class FakeCommandPublisher implements CommandPublisher {

@@ -19,9 +19,13 @@ func main() {
 	defer stop()
 
 	cfg := config.Load()
+	if err := config.ValidateProduction(); err != nil {
+		log.Fatalf("Invalid production configuration: %v", err)
+	}
 
-	dedup := resilience.NewRedisAlertDeduplicator(
+	dedup := resilience.NewRedisAlertDeduplicatorWithPassword(
 		cfg.RedisAddr,
+		cfg.RedisPassword,
 		time.Duration(cfg.AlertDedupTTLSeconds)*time.Second,
 	)
 	defer func() {

@@ -1,5 +1,6 @@
 package com.ras.simulator.core.infrastructure.sse;
 
+import com.ras.simulator.core.domain.exception.ConflictException;
 import com.ras.simulator.core.domain.exception.NotFoundException;
 import com.ras.simulator.core.domain.model.BatchConfig;
 import com.ras.simulator.core.domain.model.RunAlert;
@@ -202,6 +203,36 @@ class SseStreamRegistryTest {
         assertThat(closed.events()).isEmpty();
     }
 
+    @Test
+    void subscribeThrowsConflictWhenActiveEmittersExceedLimit() {
+        UUID runId = UUID.randomUUID();
+        runRepository.save(createRun(runId, RunStatus.RUNNING, null));
+
+        for (int i = 0; i < 10; i++) {
+            registry.subscribe(runId, -1);
+        }
+
+        assertThatThrownBy(() -> registry.subscribe(runId, -1))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void subscribeThrowsConflictWhenGlobalActiveEmittersExceedLimit() {
+        for (int r = 0; r < 10; r++) {
+            UUID runId = UUID.randomUUID();
+            runRepository.save(createRun(runId, RunStatus.RUNNING, null));
+            for (int i = 0; i < 10; i++) {
+                registry.subscribe(runId, -1);
+            }
+        }
+
+        UUID eleventhRunId = UUID.randomUUID();
+        runRepository.save(createRun(eleventhRunId, RunStatus.RUNNING, null));
+
+        assertThatThrownBy(() -> registry.subscribe(eleventhRunId, -1))
+                .isInstanceOf(ConflictException.class);
+    }
+
     private static SimulationRun createRun(UUID runId, RunStatus status, SummaryMetrics metrics) {
         RunConfig config = new RunConfig(
                 new BatchConfig(1000, 600.0, 27.0, 7.2, 90.0, 3.0, 4, 28.0),
@@ -351,6 +382,14 @@ class SseStreamRegistryTest {
         @Override
         public List<SimulationRun> findAllOrderByCreatedAtDesc() {
             return new ArrayList<>(store.values());
+        }
+
+        @Override
+        public List<SimulationRun> findOrderByCreatedAtDesc(RunStatus status, int limit) {
+            return store.values().stream()
+                    .filter(run -> status == null || run.getStatus() == status)
+                    .limit(limit)
+                    .toList();
         }
     }
 

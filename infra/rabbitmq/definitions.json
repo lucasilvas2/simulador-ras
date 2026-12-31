@@ -1,0 +1,51 @@
+{
+  "rabbit_version": "3.13.0",
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "users": [
+    {
+      "name": "ras_user",
+      "password_hash": "4ZhlmcMNfOvzAOmXpBF0jTMhrXIPqvC/RbOgrz8jwErgdSoE",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": "administrator"
+    },
+    {
+      "name": "core_api",
+      "password_hash": "SQeJWrKmpeHXeOicx4H4gqHfgjtJ1spF3Iobs7DAXDjcMPHS",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ""
+    },
+    {
+      "name": "simulation_engine",
+      "password_hash": "3svrv8GGyuGnlVcZ3Lb98PMRkdp9/jd++0oWX1LvTHUkVTWq",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ""
+    }
+  ],
+  "permissions": [
+    {
+      "user": "ras_user",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "core_api",
+      "vhost": "/",
+      "configure": "^(ras\\.simulation\\..*|core\\..*|amq\\.default)$",
+      "write": "^(ras\\.simulation\\..*|core\\..*|amq\\.default)$",
+      "read": "^(ras\\.simulation\\..*|core\\..*|amq\\.default)$"
+    },
+    {
+      "user": "simulation_engine",
+      "vhost": "/",
+      "configure": "^(ras\\.simulation\\..*|engine\\..*|amq\\.default)$",
+      "write": "^(ras\\.simulation\\..*|engine\\..*|amq\\.default)$",
+      "read": "^(ras\\.simulation\\..*|engine\\..*|amq\\.default)$"
+    }
+  ]
+}

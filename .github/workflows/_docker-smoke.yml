@@ -50,6 +50,16 @@ jobs:
             exit 1
           fi
 
+      - name: Scan built images with Trivy
+        run: |
+          set -euo pipefail
+          for img in simulador-ras-core-api:latest simulador-ras-simulation-engine:latest simulador-ras-frontend:latest; do
+            echo "Scanning OS packages in $img (blocking)..."
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --pkg-types os --exit-code 1 --ignore-unfixed --severity CRITICAL "$img"
+            echo "Scanning library dependencies in $img (advisory)..."
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --pkg-types library --exit-code 0 --ignore-unfixed --severity CRITICAL "$img"
+          done
+
       - name: Tear down services
         if: always()
         run: docker compose down -v
