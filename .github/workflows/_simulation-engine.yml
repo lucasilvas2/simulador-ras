@@ -50,4 +50,4 @@ jobs:
         with:
           version: latest
           workdir: simulation-engine
-          args: 'unleash --threshold-efficacy 0.60 ./internal/simulation ./internal/resilience'
+          args: '--threshold-efficacy 0.60 ./internal/simulation ./internal/resilience'
