@@ -73,13 +73,13 @@ func Connect(url string) (*RabbitMQ, error) {
 	}
 	consumeChannel, err := conn.Channel()
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("failed to open consume channel: %w", err)
 	}
 	publishChannel, err := conn.Channel()
 	if err != nil {
-		consumeChannel.Close()
-		conn.Close()
+		_ = consumeChannel.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("failed to open publish channel: %w", err)
 	}
 
@@ -262,7 +262,7 @@ func consumeCommandQueue[T any](
 	if err != nil {
 		return fmt.Errorf("failed to open consume channel for %s: %w", queue, err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	if err := ch.Qos(DefaultPrefetchCount, 0, false); err != nil {
 		return fmt.Errorf("failed to set QoS for %s: %w", queue, err)
