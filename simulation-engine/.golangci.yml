@@ -2,11 +2,40 @@ version: "2"
 
 linters:
   enable:
+    - depguard
     - errcheck
     - govet
     - ineffassign
+    - nolintlint
     - staticcheck
     - unused
+
+  settings:
+    depguard:
+      rules:
+        simulation-purity:
+          files:
+            - "**/internal/simulation/**/*.go"
+          deny:
+            - pkg: "github.com/rabbitmq/amqp091-go"
+              desc: "internal/simulation must stay decoupled from RabbitMQ"
+            - pkg: "github.com/redis/go-redis/v9"
+              desc: "internal/simulation must stay decoupled from Redis"
+            - pkg: "simulador-ras/simulation-engine/internal/messaging"
+              desc: "internal/simulation must not import internal/messaging"
+            - pkg: "simulador-ras/simulation-engine/internal/config"
+              desc: "internal/simulation must not import internal/config"
+        resilience-isolation:
+          files:
+            - "**/internal/resilience/**/*.go"
+          deny:
+            - pkg: "simulador-ras/simulation-engine/internal/simulation"
+              desc: "internal/resilience must not import internal/simulation"
+            - pkg: "simulador-ras/simulation-engine/internal/messaging"
+              desc: "internal/resilience must not import internal/messaging"
+    nolintlint:
+      require-explanation: true
+      require-specific: true
 
 run:
   timeout: 3m
