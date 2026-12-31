@@ -50,32 +50,13 @@ jobs:
             exit 1
           fi
 
-      - name: Scan core-api image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: 'simulador-ras-core-api:latest'
-          scan-type: 'image'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-          exit-code: '1'
-
-      - name: Scan simulation-engine image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: 'simulador-ras-simulation-engine:latest'
-          scan-type: 'image'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-          exit-code: '1'
-
-      - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: 'simulador-ras-frontend:latest'
-          scan-type: 'image'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-          exit-code: '1'
+      - name: Scan built images with Trivy
+        run: |
+          set -euo pipefail
+          for img in simulador-ras-core-api:latest simulador-ras-simulation-engine:latest simulador-ras-frontend:latest; do
+            echo "Scanning $img..."
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --ignore-unfixed --severity CRITICAL "$img"
+          done
 
       - name: Tear down services
         if: always()
