@@ -45,6 +45,7 @@ type BiologyParams struct {
 	GutEmptyingRatePerMin        float64 // k1 a 28°C (min^-1)
 	SdaAssimilationRatePerMin    float64 // k2_O2 a 28°C (min^-1)
 	TanExcretionRatePerMin       float64 // k2_TAN a 28°C (min^-1)
+	UneatenDecayRatePerMin       float64 // k_bod a 28°C (min^-1, meia-vida ~9.6h)
 }
 
 func DefaultBiologyParams() BiologyParams {
@@ -59,6 +60,7 @@ func DefaultBiologyParams() BiologyParams {
 		GutEmptyingRatePerMin:        0.0085,
 		SdaAssimilationRatePerMin:    0.0045,
 		TanExcretionRatePerMin:       0.0025,
+		UneatenDecayRatePerMin:       0.0012,
 	}
 }
 
@@ -370,8 +372,12 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 		state.AvgWeightGrams *= 1.0 + rDay*growthFeedFraction*tempFactor*odFactor
 	}
 
-	// Decomposição gradual da ração não consumida (gera DBO e TAN)
-	uneatenDecayKg := state.UneatenFeedKg * 0.05
+	// Decomposição de 1ª ordem da ração não consumida (gera DBO e TAN ao longo de horas)
+	decayRate := params.UneatenDecayRatePerMin
+	if decayRate <= 0 {
+		decayRate = 0.0012
+	}
+	uneatenDecayKg := state.UneatenFeedKg * (decayRate * q10TempFactor(state.TempC))
 	state.UneatenFeedKg -= uneatenDecayKg
 
 	mc.dailyFeedKg = dailyFeedKg
@@ -603,8 +609,12 @@ func isMealMinute(simulatedMinute int, mealMinutes []int) bool {
 	return false
 }
 
+func q10TempFactor(tempC float64) float64 {
+	return math.Max(0.3, math.Min(1.5, math.Pow(2.0, (tempC-28.0)/10.0)))
+}
+
 func advanceDigestionPools(state SimulationState, params BiologyParams) (SimulationState, float64, float64) {
-	digestionTempFactor := math.Max(0.3, math.Min(1.5, math.Pow(2.0, (state.TempC-28.0)/10.0)))
+	digestionTempFactor := q10TempFactor(state.TempC)
 	k1Eff := params.GutEmptyingRatePerMin * digestionTempFactor
 	k2O2Eff := params.SdaAssimilationRatePerMin * digestionTempFactor
 	k2TanEff := params.TanExcretionRatePerMin * digestionTempFactor

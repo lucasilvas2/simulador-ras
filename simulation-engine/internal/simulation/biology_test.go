@@ -749,3 +749,39 @@ func TestStepNitrogenCycle_NitriteAccumulatesUnderOrganicOverload(t *testing.T) 
 		t.Fatalf("expected higher NO2 accumulation under overload (healthy=%.3f, overloaded=%.3f)", healthy.No2MgL, overloaded.No2MgL)
 	}
 }
+
+func TestStepDissolvedOxygen_OverfeedingSmoothDecay(t *testing.T) {
+	input := RunInput{
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		AerationCapacity:     1.0,
+		DailyFeedRatePercent: 3.0,
+		ProteinPercent:       28.0,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	for m := 1; m <= 59; m++ {
+		state = StepMinute(state, input, params, m, 0)
+	}
+
+	// Sobrecarga severa (18 kg): no 1o minuto nao deve zerar o OD instantaneamente
+	state = StepMinute(state, input, params, 60, 18.0)
+	if state.OdMgL <= 4.0 {
+		t.Fatalf("expected smooth initial DO drop (> 4.0 mg/L at minute 60), got %.3f", state.OdMgL)
+	}
+
+	// Ao longo de 30 minutos a DBO deve reduzir gradualmente o OD para faixa de hipoxia (< 3.0 mg/L)
+	for m := 61; m <= 90; m++ {
+		state = StepMinute(state, input, params, m, 0)
+	}
+	if state.OdMgL >= 3.0 {
+		t.Fatalf("expected gradual DO sag below 3.0 mg/L after 30 min of overfeeding, got %.3f", state.OdMgL)
+	}
+}
