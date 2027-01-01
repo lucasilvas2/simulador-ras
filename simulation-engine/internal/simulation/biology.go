@@ -72,6 +72,28 @@ func CalculateTANProductionKgDay(dailyFeedKg, proteinPercent float64, params Bio
 
 const minFCRGainRatio = 0.005
 
+const (
+	nurseryMinWeightGrams = 5.0
+	nurseryMaxWeightGrams = 150.0
+	nurseryMinFCR         = 0.70
+)
+
+// effectiveFCR retorna o FCR esperado por faixa de peso: 0.70 na recria inicial (<= 5 g),
+// interpolado linearmente até baseFCR (1.20) em 150 g (engorda).
+func effectiveFCR(avgWeightGrams, baseFCR float64) float64 {
+	if baseFCR <= 0 {
+		return 0
+	}
+	if baseFCR <= nurseryMinFCR || avgWeightGrams >= nurseryMaxWeightGrams {
+		return baseFCR
+	}
+	if avgWeightGrams <= nurseryMinWeightGrams {
+		return nurseryMinFCR
+	}
+	progress := (avgWeightGrams - nurseryMinWeightGrams) / (nurseryMaxWeightGrams - nurseryMinWeightGrams)
+	return nurseryMinFCR + progress*(baseFCR-nurseryMinFCR)
+}
+
 func CalculateFCR(cumulativeFeedKg, initialBiomassKg, currentBiomassKg float64) float64 {
 	gain := currentBiomassKg - initialBiomassKg
 	minMeaningfulGain := initialBiomassKg * minFCRGainRatio
@@ -364,8 +386,8 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 	} else if state.OdMgL < 5.0 {
 		odFactor = 0.5
 	}
-	if dailyFeedKg > 0 && params.BaseFCR > 0 {
-		rDay := (input.DailyFeedRatePercent / 100.0) / params.BaseFCR
+	if fcr := effectiveFCR(state.AvgWeightGrams, params.BaseFCR); dailyFeedKg > 0 && fcr > 0 {
+		rDay := (input.DailyFeedRatePercent / 100.0) / fcr
 		growthFeedFraction := sdaProcessedKg / dailyFeedKg
 		state.AvgWeightGrams *= 1.0 + rDay*growthFeedFraction*tempFactor*odFactor
 	}
