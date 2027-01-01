@@ -68,7 +68,7 @@ export function LiveTopHud({
               {plannedMinutes > 0
                 ? ` / ${formatSimClock(plannedMinutes)}`
                 : ''}{' '}
-              · {speedMultiplier}x (1 s = {speedMultiplier} min)
+              · {speedMultiplier}x (1 s = {speedMultiplier * 10} min)
             </span>
 
             {plannedMinutes > 0 && (

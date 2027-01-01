@@ -27,6 +27,7 @@ describe('LiveTopHud', () => {
     );
 
     expect(screen.getByText(/02h25 \/ 12h00/)).toBeInTheDocument();
+    expect(screen.getByText(/2x \(1 s = 20 min\)/)).toBeInTheDocument();
     expect(screen.getByText(/Próxima falha em 35 min/i)).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /ver relatório individual/i })
