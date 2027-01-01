@@ -50,7 +50,11 @@ type RunInput struct {
 	ScheduledFaults          []ScheduledFaultInput
 }
 
-const maxSpeedMultiplier = 1_000_000
+const (
+	maxSpeedMultiplier = 1_000_000
+	baseTicksPerSecond = 10
+	minTickerInterval  = 10 * time.Millisecond
+)
 
 func clampSpeed(speed int) int {
 	if speed <= 0 {
@@ -62,12 +66,16 @@ func clampSpeed(speed int) int {
 	return speed
 }
 
-func tickIntervalFor(speed int) time.Duration {
-	tickInterval := time.Second / time.Duration(speed)
-	if tickInterval <= 0 {
-		return time.Nanosecond
+func tickScheduleFor(speed int) (time.Duration, int) {
+	totalTicksPerSec := clampSpeed(speed) * baseTicksPerSecond
+	if totalTicksPerSec <= 100 {
+		return time.Second / time.Duration(totalTicksPerSec), 1
 	}
-	return tickInterval
+	ticksPerPulse := totalTicksPerSec / 100
+	if ticksPerPulse < 1 {
+		ticksPerPulse = 1
+	}
+	return minTickerInterval, ticksPerPulse
 }
 
 func emitEventApplied(ctx context.Context, input RunInput, data EventAppliedData) {
@@ -111,7 +119,8 @@ func RunWithCommands(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 		return
 	}
 
-	ticker := time.NewTicker(tickIntervalFor(speed))
+	interval, _ := tickScheduleFor(speed)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	log.Printf("[run=%s] Simulação iniciada (duração=%d min, velocidade=%dx)", input.RunID, duration, speed)
@@ -253,10 +262,13 @@ func (a *runActor) stepNormal() bool {
 			return false
 		}
 	case <-a.ticker.C:
-		if !a.stepMinute(a.minute) {
-			return false
+		_, ticksPerPulse := tickScheduleFor(a.speed)
+		for i := 0; i < ticksPerPulse && a.minute <= a.duration; i++ {
+			if !a.stepMinute(a.minute) {
+				return false
+			}
+			a.minute++
 		}
-		a.minute++
 	}
 	return true
 }
@@ -357,7 +369,8 @@ func (a *runActor) handleControl(cmd RunCommand, completedMinutes int) (shouldSt
 	case "SET_SPEED":
 		a.flushTelemetry()
 		a.speed = clampSpeed(cmd.SpeedMultiplier)
-		a.ticker.Reset(tickIntervalFor(a.speed))
+		interval, _ := tickScheduleFor(a.speed)
+		a.ticker.Reset(interval)
 	case "FAST_FORWARD":
 		a.fastForward = true
 		a.paused = false

@@ -774,3 +774,20 @@ func TestCancelNextMealIntervention(t *testing.T) {
 		}
 	})
 }
+
+func TestTickScheduleFor_New10MinBase(t *testing.T) {
+	interval, batch := tickScheduleFor(1)
+	if interval != 100*time.Millisecond || batch != 1 {
+		t.Fatalf("expected 1x -> (100ms, 1), got (%v, %d)", interval, batch)
+	}
+
+	interval, batch = tickScheduleFor(10)
+	if interval != 10*time.Millisecond || batch != 1 {
+		t.Fatalf("expected 10x -> (10ms, 1), got (%v, %d)", interval, batch)
+	}
+
+	interval, batch = tickScheduleFor(50)
+	if interval != 10*time.Millisecond || batch != 5 {
+		t.Fatalf("expected 50x -> (10ms, 5), got (%v, %d)", interval, batch)
+	}
+}
