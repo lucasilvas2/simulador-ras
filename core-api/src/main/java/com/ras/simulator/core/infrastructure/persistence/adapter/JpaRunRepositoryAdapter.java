@@ -1,9 +1,11 @@
 package com.ras.simulator.core.infrastructure.persistence.adapter;
 
+import com.ras.simulator.core.domain.model.RunStatus;
 import com.ras.simulator.core.domain.model.SimulationRun;
 import com.ras.simulator.core.domain.port.RunRepository;
 import com.ras.simulator.core.infrastructure.persistence.entity.SimulationRunEntity;
 import com.ras.simulator.core.infrastructure.persistence.jpa.SpringRunJpaRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -37,6 +39,17 @@ public class JpaRunRepositoryAdapter implements RunRepository {
     @Override
     public List<SimulationRun> findAllOrderByCreatedAtDesc() {
         return jpaRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(SimulationRunEntity::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<SimulationRun> findOrderByCreatedAtDesc(RunStatus status, int limit) {
+        PageRequest pageable = PageRequest.of(0, limit);
+        List<SimulationRunEntity> entities = status == null
+                ? jpaRepository.findAllByOrderByCreatedAtDesc(pageable)
+                : jpaRepository.findByStatusOrderByCreatedAtDesc(status, pageable);
+        return entities.stream()
                 .map(SimulationRunEntity::toDomain)
                 .toList();
     }

@@ -16,6 +16,10 @@ import java.util.UUID;
  */
 public final class RunInputValidator {
 
+    public static final int MAX_DURATION_SIMULATED_MINUTES = 525_600;
+    public static final int MAX_SCHEDULED_FAULTS = 100;
+    public static final int MAX_FISH_COUNT = 1_000_000;
+
     private static final Set<Integer> ALLOWED_SPEED_MULTIPLIERS = Set.of(1, 2, 5, 10);
     private static final Set<String> ALLOWED_CONTROL_ACTIONS = Set.of(
             "PAUSE", "RESUME", "SET_SPEED", "FAST_FORWARD", "STOP"
@@ -37,8 +41,13 @@ public final class RunInputValidator {
         }
         validateBatch(config.batch());
 
-        if (config.durationSimulatedMinutes() <= 0) {
-            throw new ValidationException("durationSimulatedMinutes deve ser maior que 0");
+        if (config.durationSimulatedMinutes() <= 0 || config.durationSimulatedMinutes() > MAX_DURATION_SIMULATED_MINUTES) {
+            throw new ValidationException(
+                    "durationSimulatedMinutes deve estar entre 1 e " + MAX_DURATION_SIMULATED_MINUTES);
+        }
+        if (config.scheduledFaults() != null && config.scheduledFaults().size() > MAX_SCHEDULED_FAULTS) {
+            throw new ValidationException(
+                    "scheduledFaults não pode exceder " + MAX_SCHEDULED_FAULTS + " itens");
         }
         if (!ALLOWED_SPEED_MULTIPLIERS.contains(config.initialSpeedMultiplier())) {
             throw new ValidationException("initialSpeedMultiplier deve ser um dos valores: 1, 2, 5 ou 10");
@@ -106,8 +115,8 @@ public final class RunInputValidator {
         if (batch == null) {
             throw new ValidationException("batch é obrigatório");
         }
-        if (batch.fishCount() <= 0) {
-            throw new ValidationException("fishCount deve ser maior que 0");
+        if (batch.fishCount() <= 0 || batch.fishCount() > MAX_FISH_COUNT) {
+            throw new ValidationException("fishCount deve estar entre 1 e " + MAX_FISH_COUNT);
         }
         if (!Double.isFinite(batch.initialAvgWeightGrams()) || batch.initialAvgWeightGrams() <= 0.0) {
             throw new ValidationException("initialAvgWeightGrams deve ser maior que 0");

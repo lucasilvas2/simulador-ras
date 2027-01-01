@@ -2,13 +2,13 @@ package messaging
 
 // StartCommand representa o payload do evento simulation.command.start.
 type StartCommand struct {
-	EventID        string           `json:"eventId"`
-	RunID          string           `json:"runId"`
-	OccurredAt     string           `json:"occurredAt"`
-	SchemaVersion  string           `json:"schemaVersion"`
-	Tank           TankConfig       `json:"tank"`
-	Batch          BatchConfig      `json:"batch"`
-	Simulation     SimulationConfig `json:"simulation"`
+	EventID         string           `json:"eventId"`
+	RunID           string           `json:"runId"`
+	OccurredAt      string           `json:"occurredAt"`
+	SchemaVersion   string           `json:"schemaVersion"`
+	Tank            TankConfig       `json:"tank"`
+	Batch           BatchConfig      `json:"batch"`
+	Simulation      SimulationConfig `json:"simulation"`
 	ScheduledFaults []ScheduledFault `json:"scheduledFaults"`
 }
 

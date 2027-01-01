@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  pull_request: {}
+  push:
+    branches:
+      - develop
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secrets scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      core-api: ${{ steps.filter.outputs.core-api }}
+      simulation-engine: ${{ steps.filter.outputs.simulation-engine }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            core-api:
+              - 'core-api/**'
+              - '.github/workflows/_core-api.yml'
+            simulation-engine:
+              - 'simulation-engine/**'
+              - '.github/workflows/_simulation-engine.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/_frontend.yml'
+            docker:
+              - 'infra/**'
+              - 'compose*.yml'
+              - 'docker-compose.yml'
+              - '.github/workflows/_docker-smoke.yml'
+
+  core-api:
+    needs: changes
+    if: ${{ needs.changes.outputs.core-api == 'true' }}
+    uses: ./.github/workflows/_core-api.yml
+
+  simulation-engine:
+    needs: changes
+    if: ${{ needs.changes.outputs.simulation-engine == 'true' }}
+    uses: ./.github/workflows/_simulation-engine.yml
+
+  frontend:
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    uses: ./.github/workflows/_frontend.yml
+
+  docker-smoke:
+    needs: changes
+    if: ${{ needs.changes.outputs.docker == 'true' || needs.changes.outputs.core-api == 'true' || needs.changes.outputs.simulation-engine == 'true' || needs.changes.outputs.frontend == 'true' }}
+    uses: ./.github/workflows/_docker-smoke.yml
+
+  ci-gate:
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - secrets-scan
+      - changes
+      - core-api
+      - simulation-engine
+      - frontend
+      - docker-smoke
+    steps:
+      - name: Verify all required checks passed or were skipped
+        shell: bash
+        run: |
+          set -euo pipefail
+          results=(
+            "secrets-scan:${{ needs.secrets-scan.result }}"
+            "changes:${{ needs.changes.result }}"
+            "core-api:${{ needs.core-api.result }}"
+            "simulation-engine:${{ needs.simulation-engine.result }}"
+            "frontend:${{ needs.frontend.result }}"
+            "docker-smoke:${{ needs.docker-smoke.result }}"
+          )
+          failed=0
+          for entry in "${results[@]}"; do
+            name="${entry%%:*}"
+            result="${entry#*:}"
+            echo "Job ${name}: ${result}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "ERROR: One or more CI jobs failed or were cancelled."
+            exit 1
+          fi

@@ -18,8 +18,8 @@ public class OpenApiConfig {
     public OpenAPI rasCoreOpenApi() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("Simulador RAS - Core API")
+                        .title("Tanque Circular - Core API")
                         .version("0.1.0")
-                        .description("API REST e SSE para orquestração de cenários, persistência de telemetria e comparação de execuções no Simulador RAS."));
+                        .description("API REST e SSE para orquestração de cenários, persistência de telemetria e comparação de execuções no Tanque Circular."));
     }
 }
