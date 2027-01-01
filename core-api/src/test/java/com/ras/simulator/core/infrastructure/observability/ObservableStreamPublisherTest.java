@@ -5,6 +5,7 @@ import com.ras.simulator.core.domain.model.RunEvent;
 import com.ras.simulator.core.domain.model.TelemetryPoint;
 import com.ras.simulator.core.domain.port.StreamPublisher;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
@@ -17,6 +18,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ObservableStreamPublisherTest {
+
+    @BeforeEach
+    void setUp() {
+        MDC.clear();
+    }
 
     @AfterEach
     void tearDown() {
