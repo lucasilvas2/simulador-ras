@@ -8,6 +8,7 @@ import com.ras.simulator.core.domain.port.CommandPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
@@ -21,6 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ObservableCommandPublisherTest {
+
+    @BeforeEach
+    void setUp() {
+        MDC.clear();
+    }
 
     @AfterEach
     void tearDown() {
