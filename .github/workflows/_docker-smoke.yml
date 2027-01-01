@@ -1,0 +1,65 @@
+name: Docker Smoke Test
+
+on:
+  workflow_call:
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and start services
+        run: docker compose up --build -d
+
+      - name: Wait for core-api container to be healthy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 45); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' simulador-ras-core-api 2>/dev/null || echo "missing")
+            if [ "$status" = "healthy" ]; then
+              echo "core-api is healthy"
+              exit 0
+            fi
+            echo "Waiting for core-api ($i/45): status=$status"
+            sleep 2
+          done
+          echo "ERROR: core-api did not become healthy within 90s"
+          docker compose logs
+          exit 1
+
+      - name: Verify network isolation (frontend cannot reach rabbitmq:15672)
+        shell: bash
+        run: |
+          if docker compose exec -T frontend wget -qO- --timeout=2 http://rabbitmq:15672; then
+            echo "ERROR: frontend reached rabbitmq:15672 (network isolation violated)"
+            exit 1
+          fi
+          echo "Network isolation verified"
+
+      - name: Verify frontend proxy to core-api
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/v1/scenarios)
+          echo "HTTP status from /api/v1/scenarios: $code"
+          if [ "$code" -eq 0 ] || [ "$code" -ge 500 ]; then
+            echo "ERROR: unexpected HTTP status $code"
+            exit 1
+          fi
+
+      - name: Scan built images with Trivy
+        run: |
+          set -euo pipefail
+          for img in simulador-ras-core-api:latest simulador-ras-simulation-engine:latest simulador-ras-frontend:latest; do
+            echo "Scanning OS packages in $img (blocking)..."
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --pkg-types os --exit-code 1 --ignore-unfixed --severity CRITICAL "$img"
+            echo "Scanning library dependencies in $img (advisory)..."
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --pkg-types library --exit-code 0 --ignore-unfixed --severity CRITICAL "$img"
+          done
+
+      - name: Tear down services
+        if: always()
+        run: docker compose down -v

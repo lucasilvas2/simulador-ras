@@ -152,5 +152,9 @@ class JpaRunRepositoryAdapterIntegrationTest {
 
         List<SimulationRun> runs = runRepository.findAllOrderByCreatedAtDesc();
         assertThat(runs).extracting(SimulationRun::getId).containsSubsequence(newerId, olderId);
+
+        List<SimulationRun> limitedRuns = runRepository.findOrderByCreatedAtDesc(RunStatus.PENDING, 1);
+        assertThat(limitedRuns).hasSize(1);
+        assertThat(limitedRuns.getFirst().getId()).isEqualTo(newerId);
     }
 }

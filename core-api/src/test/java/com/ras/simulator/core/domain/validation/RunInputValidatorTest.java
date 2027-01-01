@@ -253,4 +253,25 @@ class RunInputValidatorTest {
         assertThatThrownBy(() -> RunInputValidator.validateIntervene("CANCEL_NEXT_MEAL", null, null, Map.of()))
                 .isInstanceOf(ValidationException.class);
     }
+
+    @Test
+    void rejectsValuesAboveAntiDosLimits() {
+        // durationSimulatedMinutes > 525_600
+        assertThatThrownBy(() -> RunInputValidator.validateRunConfig(
+                new RunConfig(validBatch(), 525_601, 1, List.of())))
+                .isInstanceOf(ValidationException.class);
+
+        // fishCount > 1_000_000
+        assertThatThrownBy(() -> RunInputValidator.validateRunConfig(
+                new RunConfig(new BatchConfig(1_000_001, 600.0, 27.0, 7.2, 90.0, 3.0, 4, 28.0), 720, 1, List.of())))
+                .isInstanceOf(ValidationException.class);
+
+        // scheduledFaults.size() > 100
+        List<ScheduledFault> tooManyFaults = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> new ScheduledFault(UUID.randomUUID(), "AERATION_OFF", i, 10, Map.of()))
+                .toList();
+        assertThatThrownBy(() -> RunInputValidator.validateRunConfig(
+                new RunConfig(validBatch(), 720, 1, tooManyFaults)))
+                .isInstanceOf(ValidationException.class);
+    }
 }

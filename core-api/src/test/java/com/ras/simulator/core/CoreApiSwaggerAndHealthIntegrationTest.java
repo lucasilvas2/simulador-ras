@@ -52,7 +52,7 @@ class CoreApiSwaggerAndHealthIntegrationTest {
     void openApiDocsExposeAllCoreApiPathsAndMetadata() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.info.title").value("Simulador RAS - Core API"))
+                .andExpect(jsonPath("$.info.title").value("Tanque Circular - Core API"))
                 .andExpect(jsonPath("$.paths", hasKey("/api/tanks")))
                 .andExpect(jsonPath("$.paths", hasKey("/api/presets")))
                 .andExpect(jsonPath("$.paths", hasKey("/api/runs")))

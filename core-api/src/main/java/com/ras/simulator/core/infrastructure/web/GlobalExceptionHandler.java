@@ -4,6 +4,8 @@ import com.ras.simulator.core.domain.exception.BrokerUnavailableException;
 import com.ras.simulator.core.domain.exception.ConflictException;
 import com.ras.simulator.core.domain.exception.NotFoundException;
 import com.ras.simulator.core.domain.exception.ValidationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.validation.FieldError;
@@ -19,6 +21,8 @@ import java.util.stream.Collectors;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ValidationException.class)
     public ProblemDetail handleValidation(ValidationException ex) {
@@ -38,7 +42,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
-        return buildProblem(HttpStatus.BAD_REQUEST, "Requisição inválida", ex.getMessage(), "validation-error");
+        log.warn("Requisição rejeitada por argumento inválido: {}", ex.getMessage());
+        return buildProblem(HttpStatus.BAD_REQUEST, "Requisição inválida", "Parâmetro da requisição inválido.", "validation-error");
     }
 
     @ExceptionHandler(NotFoundException.class)

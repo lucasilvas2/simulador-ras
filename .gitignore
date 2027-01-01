@@ -2,3 +2,4 @@ docs/superpowers/
 .env
 lessons/
 .superpowers
+coverage.out

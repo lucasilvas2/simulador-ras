@@ -1,6 +1,6 @@
 # ADR-002: Estratégia de Docker em Monorepo (`Dockerfile` por Serviço + `docker-compose.yml` Único)
 
-- **Status:** Aceito
+- **Status:** Substituído (evoluído para Compose modular com `include` em [docker-compose.yml](../../docker-compose.yml), `infra/compose.infra.yml`, `compose.app.yml`, `compose.dev.yml` e `compose.observability.yml`, com `docker compose up -d` subindo a stack completa e redes isoladas `frontend-net` e `backend-net`).
 - **Data:** 2026-12-22
 - **Contexto relacionado:** [simulador-ras-contexto-inicial-e-arquitetura.md](../simulador-ras-contexto-inicial-e-arquitetura.md)
 

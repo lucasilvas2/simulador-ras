@@ -9,7 +9,7 @@ import (
 func TestRedisAlertDeduplicator_FallbackOnUnavailableRedis(t *testing.T) {
 	// Porta inválida força timeout/erro e aciona o fallback em memória.
 	dedup := NewRedisAlertDeduplicator("127.0.0.1:0", 80*time.Millisecond)
-	defer dedup.Close()
+	defer func() { _ = dedup.Close() }()
 
 	ctx := context.Background()
 	ok, err := dedup.ShouldEmit(ctx, "run-1", "DOBelowCriticalThreshold", "CRITICAL")

@@ -1,0 +1,44 @@
+pre-commit:
+  parallel: true
+  commands:
+    frontend-lint-typecheck:
+      root: frontend/
+      glob: "frontend/**/*.{ts,tsx,js,jsx}"
+      run: npx eslint {staged_files} && npx tsc --noEmit
+
+    engine-fmt-vet:
+      root: simulation-engine/
+      glob: "simulation-engine/**/*.go"
+      run: |
+        unformatted=$(gofmt -l {staged_files})
+        if [ -n "$unformatted" ]; then
+          echo "Arquivos Go fora do padrao gofmt:"
+          echo "$unformatted"
+          exit 1
+        fi
+        go vet ./...
+
+    core-api-compile:
+      root: core-api/
+      glob: "core-api/**/*.java"
+      run: ./mvnw test-compile -q
+
+    secrets-check:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks protect --staged --no-banner
+        fi
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: |
+        msg=$(head -n1 "{1}")
+        if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || echo "$msg" | grep -qE '^Merge '; then
+          exit 0
+        fi
+        if ! echo "$msg" | grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?: .+'; then
+          echo "Erro: mensagem de commit fora do padrao Conventional Commits."
+          echo "Exemplo: feat(engine): adicionar validacao de amonia"
+          exit 1
+        fi

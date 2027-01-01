@@ -6,10 +6,16 @@ import (
 	"sync"
 )
 
+const (
+	maxFinishedRuns = 1000
+	maxActiveRuns   = 20
+)
+
 var (
-	ErrRunNotFound      = errors.New("simulation run not found")
-	ErrRunFinished      = errors.New("simulation run already finished")
-	ErrRunAlreadyActive = errors.New("simulation run already active")
+	ErrRunNotFound       = errors.New("simulation run not found")
+	ErrRunFinished       = errors.New("simulation run already finished")
+	ErrRunAlreadyActive  = errors.New("simulation run already active")
+	ErrTooManyActiveRuns = errors.New("too many active simulation runs")
 )
 
 type runHandle struct {
@@ -22,10 +28,11 @@ type RunnerFunc func(ctx context.Context, input RunInput, cmdCh <-chan RunComman
 
 // RunManager gerencia execucoes ativas e roteia comandos de forma concorrente e segura
 type RunManager struct {
-	mu       sync.RWMutex
-	active   map[string]*runHandle
-	finished map[string]struct{}
-	wg       sync.WaitGroup
+	mu            sync.RWMutex
+	active        map[string]*runHandle
+	finished      map[string]struct{}
+	finishedOrder []string
+	wg            sync.WaitGroup
 }
 
 // NewRunManager cria um gererenciador de execucoes
@@ -48,12 +55,16 @@ func (m *RunManager) StartWithRunner(ctx context.Context, input RunInput, runner
 		m.mu.Unlock()
 		return ErrRunAlreadyActive
 	}
+	if len(m.active) >= maxActiveRuns {
+		m.mu.Unlock()
+		return ErrTooManyActiveRuns
+	}
 
 	handle := &runHandle{
 		cmdChan: make(chan RunCommand),
 		done:    make(chan struct{}),
 	}
-	delete(m.finished, input.RunID)
+	m.removeFinishedLocked(input.RunID)
 	m.active[input.RunID] = handle
 	m.wg.Add(1)
 	m.mu.Unlock()
@@ -63,7 +74,7 @@ func (m *RunManager) StartWithRunner(ctx context.Context, input RunInput, runner
 		defer func() {
 			m.mu.Lock()
 			delete(m.active, input.RunID)
-			m.finished[input.RunID] = struct{}{}
+			m.recordFinishedLocked(input.RunID)
 			m.mu.Unlock()
 			close(handle.done)
 		}()
@@ -123,4 +134,31 @@ func (m *RunManager) Dispatch(ctx context.Context, runID string, cmd RunCommand)
 // Wait aguarda todas as execucoes ativas terminarem
 func (m *RunManager) Wait() {
 	m.wg.Wait()
+}
+
+func (m *RunManager) removeFinishedLocked(runID string) {
+	if _, ok := m.finished[runID]; !ok {
+		return
+	}
+	delete(m.finished, runID)
+	for i, id := range m.finishedOrder {
+		if id == runID {
+			m.finishedOrder = append(m.finishedOrder[:i], m.finishedOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+func (m *RunManager) recordFinishedLocked(runID string) {
+	if _, ok := m.finished[runID]; ok {
+		return
+	}
+	m.finished[runID] = struct{}{}
+	m.finishedOrder = append(m.finishedOrder, runID)
+	for len(m.finishedOrder) > maxFinishedRuns {
+		oldest := m.finishedOrder[0]
+		m.finishedOrder[0] = ""
+		m.finishedOrder = m.finishedOrder[1:]
+		delete(m.finished, oldest)
+	}
 }
