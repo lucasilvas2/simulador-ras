@@ -29,6 +29,11 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:ras_user}
     password: ${RABBITMQ_PASS:ras_password}
+    template:
+      observation-enabled: true
+    listener:
+      simple:
+        observation-enabled: true
 
 springdoc:
   swagger-ui:
@@ -38,7 +43,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  tracing:
+    sampling:
+      probability: ${OTEL_TRACES_SAMPLER_ARG:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
 
 ---
 spring:

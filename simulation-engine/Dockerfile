@@ -16,4 +16,6 @@ COPY --from=build /engine /engine
 
 USER nonroot:nonroot
 
+EXPOSE 9090
+
 ENTRYPOINT ["/engine"]

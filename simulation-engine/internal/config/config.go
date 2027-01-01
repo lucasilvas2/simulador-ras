@@ -14,6 +14,8 @@ type Config struct {
 	RedisAddr            string
 	RedisPassword        string
 	AlertDedupTTLSeconds int
+	OtelEndpoint         string
+	MetricsAddr          string
 }
 
 // Load lê as variáveis de ambiente ou aplica os valores padrão do docker-compose local.
@@ -24,6 +26,8 @@ func Load() Config {
 		RedisAddr:            getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword:        getEnv("REDIS_PASSWORD", ""),
 		AlertDedupTTLSeconds: getEnvInt("ALERT_DEDUP_TTL_SECONDS", 30),
+		OtelEndpoint:         getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		MetricsAddr:          getEnv("METRICS_ADDR", ":9090"),
 	}
 }
 

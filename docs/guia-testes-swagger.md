@@ -8,13 +8,14 @@ Este guia reúne os passos para subir o ecossistema localmente e testar todos os
 
 Abra **3 terminais** na raiz do repositório (`D:\Documents\projects\simulador-ras`):
 
-1. **Infraestrutura (PostgreSQL, Redis, RabbitMQ):**
+1. **Infraestrutura (PostgreSQL, Redis, RabbitMQ com portas em `127.0.0.1`):**
    ```powershell
-   docker compose up -d
+   docker compose -f infra/compose.infra.yml -f compose.dev.yml up -d
    ```
 2. **Motor de Simulação (Go):**
    ```powershell
    cd simulation-engine
+   $env:REDIS_PASSWORD="ras_password"
    go run ./cmd/engine
    ```
 3. **Core API (Java 21 + Spring Boot):**

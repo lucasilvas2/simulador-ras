@@ -13,6 +13,10 @@ import com.ras.simulator.core.domain.port.EventRepository;
 import com.ras.simulator.core.domain.port.RunRepository;
 import com.ras.simulator.core.domain.port.StreamPublisher;
 import com.ras.simulator.core.domain.port.TelemetryRepository;
+import com.ras.simulator.core.infrastructure.observability.RunMdc;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -57,9 +61,33 @@ public class SseStreamRegistry implements StreamPublisher {
             RunRepository runRepository,
             TelemetryRepository telemetryRepository,
             AlertRepository alertRepository,
+            EventRepository eventRepository,
+            ObjectProvider<MeterRegistry> meterRegistryProvider
+    ) {
+        this(
+                runRepository,
+                telemetryRepository,
+                alertRepository,
+                eventRepository,
+                () -> new SseEmitter(SSE_TIMEOUT_MS),
+                meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null
+        );
+    }
+
+    public SseStreamRegistry(
+            RunRepository runRepository,
+            TelemetryRepository telemetryRepository,
+            AlertRepository alertRepository,
             EventRepository eventRepository
     ) {
-        this(runRepository, telemetryRepository, alertRepository, eventRepository, () -> new SseEmitter(SSE_TIMEOUT_MS));
+        this(
+                runRepository,
+                telemetryRepository,
+                alertRepository,
+                eventRepository,
+                () -> new SseEmitter(SSE_TIMEOUT_MS),
+                null
+        );
     }
 
     SseStreamRegistry(
@@ -69,11 +97,27 @@ public class SseStreamRegistry implements StreamPublisher {
             EventRepository eventRepository,
             Supplier<SseEmitter> emitterFactory
     ) {
+        this(runRepository, telemetryRepository, alertRepository, eventRepository, emitterFactory, null);
+    }
+
+    SseStreamRegistry(
+            RunRepository runRepository,
+            TelemetryRepository telemetryRepository,
+            AlertRepository alertRepository,
+            EventRepository eventRepository,
+            Supplier<SseEmitter> emitterFactory,
+            MeterRegistry meterRegistry
+    ) {
         this.runRepository = Objects.requireNonNull(runRepository, "runRepository must not be null");
         this.telemetryRepository = Objects.requireNonNull(telemetryRepository, "telemetryRepository must not be null");
         this.alertRepository = Objects.requireNonNull(alertRepository, "alertRepository must not be null");
         this.eventRepository = Objects.requireNonNull(eventRepository, "eventRepository must not be null");
         this.emitterFactory = Objects.requireNonNull(emitterFactory, "emitterFactory must not be null");
+        if (meterRegistry != null) {
+            Gauge.builder("ras_core_sse_active_connections", this, SseStreamRegistry::countActiveConnections)
+                    .description("Number of active SSE connections")
+                    .register(meterRegistry);
+        }
     }
 
     /**
@@ -83,42 +127,41 @@ public class SseStreamRegistry implements StreamPublisher {
      */
     public SseEmitter subscribe(UUID runId, int afterMinute) {
         Objects.requireNonNull(runId, "runId must not be null");
-        SimulationRun run = runRepository.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Simulation run not found: " + runId));
+        try (RunMdc.Scope ignored = RunMdc.scope(runId)) {
+            SimulationRun run = runRepository.findById(runId)
+                    .orElseThrow(() -> new NotFoundException("Simulation run not found: " + runId));
 
-        SseEmitter emitter = emitterFactory.get();
-        List<ReplayItem> replayItems = loadOrderedReplay(runId, afterMinute);
+            SseEmitter emitter = emitterFactory.get();
+            List<ReplayItem> replayItems = loadOrderedReplay(runId, afterMinute);
 
-        if (run.getStatus().isTerminal()) {
-            sendReplay(emitter, run, replayItems);
-            int totalMinutes = run.getTotalSimulatedMinutes() != null ? run.getTotalSimulatedMinutes() : 0;
-            sendRunCompleted(emitter, run, totalMinutes);
-            emitter.complete();
+            if (run.getStatus().isTerminal()) {
+                sendReplay(emitter, run, replayItems);
+                int totalMinutes = run.getTotalSimulatedMinutes() != null ? run.getTotalSimulatedMinutes() : 0;
+                sendRunCompleted(emitter, run, totalMinutes);
+                emitter.complete();
+                return emitter;
+            }
+
+            if (countActiveConnections() >= MAX_GLOBAL_EMITTERS) {
+                throw new ConflictException("Limite máximo global de conexões SSE simultâneas atingido");
+            }
+
+            CopyOnWriteArrayList<SseEmitter> activeEmitters = emittersByRun.computeIfAbsent(
+                    runId,
+                    key -> new CopyOnWriteArrayList<>()
+            );
+            if (activeEmitters.size() >= MAX_EMITTERS_PER_RUN) {
+                throw new ConflictException("Limite máximo de conexões SSE simultâneas atingido para esta execução");
+            }
+
+            registerLifecycleCallbacks(runId, emitter);
+            activeEmitters.add(emitter);
+
+            if (!sendReplay(emitter, run, replayItems)) {
+                removeEmitter(runId, emitter);
+            }
             return emitter;
         }
-
-        int totalActiveEmitters = emittersByRun.values().stream()
-                .mapToInt(CopyOnWriteArrayList::size)
-                .sum();
-        if (totalActiveEmitters >= MAX_GLOBAL_EMITTERS) {
-            throw new ConflictException("Limite máximo global de conexões SSE simultâneas atingido");
-        }
-
-        CopyOnWriteArrayList<SseEmitter> activeEmitters = emittersByRun.computeIfAbsent(
-                runId,
-                ignored -> new CopyOnWriteArrayList<>()
-        );
-        if (activeEmitters.size() >= MAX_EMITTERS_PER_RUN) {
-            throw new ConflictException("Limite máximo de conexões SSE simultâneas atingido para esta execução");
-        }
-
-        registerLifecycleCallbacks(runId, emitter);
-        activeEmitters.add(emitter);
-
-        if (!sendReplay(emitter, run, replayItems)) {
-            removeEmitter(runId, emitter);
-        }
-        return emitter;
     }
 
     @Override
@@ -127,7 +170,6 @@ public class SseStreamRegistry implements StreamPublisher {
         if (points == null || points.isEmpty()) {
             return;
         }
-
         int maxMinute = points.stream()
                 .mapToInt(TelemetryPoint::simulatedMinute)
                 .max()
@@ -159,7 +201,6 @@ public class SseStreamRegistry implements StreamPublisher {
     @Override
     public void completeRun(UUID runId, int totalSimulatedMinutes) {
         Objects.requireNonNull(runId, "runId must not be null");
-
         CopyOnWriteArrayList<SseEmitter> emitters = emittersByRun.get(runId);
         if (emitters != null && !emitters.isEmpty() && totalSimulatedMinutes > 0) {
             waitForTelemetryDrain(runId, totalSimulatedMinutes);
@@ -326,6 +367,12 @@ public class SseStreamRegistry implements StreamPublisher {
                 return;
             }
         }
+    }
+
+    private int countActiveConnections() {
+        return emittersByRun.values().stream()
+                .mapToInt(CopyOnWriteArrayList::size)
+                .sum();
     }
 
     private record ReplayItem(int simulatedMinute, int order, Object payload) {
