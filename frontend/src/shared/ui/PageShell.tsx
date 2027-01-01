@@ -19,9 +19,15 @@ export function AppHeader({ wide }: { wide?: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-default bg-bg-surface px-5 py-2.5">
         <Link
           to="/"
-          className="text-base font-bold tracking-tight text-brand-primary transition-opacity hover:opacity-85"
+          className="inline-flex items-center gap-2.5 text-base font-bold tracking-tight text-brand-primary transition-opacity hover:opacity-85"
         >
-          Simulador RAS
+          <img
+            src="/logo-tanque-circular.svg"
+            alt=""
+            aria-hidden="true"
+            className="h-7 w-7 shrink-0"
+          />
+          <span>Tanque Circular</span>
         </Link>
 
         <div className="flex items-center gap-4">
