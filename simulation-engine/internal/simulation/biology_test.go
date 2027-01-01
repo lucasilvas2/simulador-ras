@@ -589,3 +589,87 @@ func TestStepTemperature_ZeroTargetFallbackDoesNotDrift(t *testing.T) {
 		t.Fatalf("expected TempC to remain 27.0 when TargetTempC is zero, got %v", next.TempC)
 	}
 }
+
+func TestStepMortalityAndMetrics_RealisticTiers(t *testing.T) {
+	base := SimulationState{InitialFishCount: 1000, LivingFishCount: 1000, AvgWeightGrams: 200, OdMgL: 6.5, Nh3MgL: 0.005, No2MgL: 0.1}
+
+	// Estresse moderado (OD 3.5, NH3 0.015, NO2 1.0): zero morte
+	s := base
+	s.OdMgL, s.Nh3MgL, s.No2MgL = 3.5, 0.015, 1.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount != 1000 {
+		t.Fatalf("expected 0 deaths in moderate stress, got %d", 1000-s.LivingFishCount)
+	}
+
+	// Hipóxia crônica leve (OD 2.5 por 1h): ~0.6%/h (~6 peixes)
+	s = base
+	s.OdMgL = 2.5
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 990 || s.LivingFishCount > 998 {
+		t.Fatalf("expected mild chronic loss at OD=2.5 (990..998), got %d", s.LivingFishCount)
+	}
+
+	// Hipóxia letal aguda (OD 1.0 por 1h): ~26%/h (~740 vivos)
+	s = base
+	s.OdMgL = 1.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 700 || s.LivingFishCount > 780 {
+		t.Fatalf("expected acute loss at OD=1.0 (700..780), got %d", s.LivingFishCount)
+	}
+
+	// NH3 crônica leve (0.10 mg/L por 1h): ~0.3%/h (~3 peixes)
+	s = base
+	s.Nh3MgL = 0.10
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 994 || s.LivingFishCount > 999 {
+		t.Fatalf("expected mild chronic loss at NH3=0.10 (994..999), got %d", s.LivingFishCount)
+	}
+
+	// NH3 moderada (0.50 mg/L por 1h): ~1.8%/h (~18 peixes)
+	s = base
+	s.Nh3MgL = 0.50
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 975 || s.LivingFishCount > 988 {
+		t.Fatalf("expected moderate loss at NH3=0.50 (975..988), got %d", s.LivingFishCount)
+	}
+
+	// NH3 aguda (1.00 mg/L por 1h): ~11.3%/h (~887 vivos)
+	s = base
+	s.Nh3MgL = 1.00
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 875 || s.LivingFishCount > 900 {
+		t.Fatalf("expected acute loss at NH3=1.00 (875..900), got %d", s.LivingFishCount)
+	}
+
+	// NO2 crônico (5.0 mg/L por 1h): ~0.3%/h (~3 peixes)
+	s = base
+	s.No2MgL = 5.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 994 || s.LivingFishCount > 999 {
+		t.Fatalf("expected mild chronic loss at NO2=5.0 (994..999), got %d", s.LivingFishCount)
+	}
+
+	// NO2 agudo (15.0 mg/L por 1h): ~3.0%/h (~30 peixes)
+	s = base
+	s.No2MgL = 15.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 960 || s.LivingFishCount > 980 {
+		t.Fatalf("expected acute loss at NO2=15.0 (960..980), got %d", s.LivingFishCount)
+	}
+}

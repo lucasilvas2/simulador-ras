@@ -451,15 +451,30 @@ func stepCO2AndPH(state SimulationState, input RunInput, mc minuteContext) Simul
 
 func stepMortalityAndMetrics(state SimulationState) SimulationState {
 	mortRate := 0.0
-	if state.OdMgL < 3.0 {
-		mortRate += 0.002
+
+	switch {
+	case state.OdMgL < 1.5:
+		mortRate += 0.005 // hipóxia letal aguda (~26%/h)
+	case state.OdMgL < 3.0:
+		mortRate += 0.0001 // hipóxia crônica leve (~0.6%/h)
 	}
-	if state.Nh3MgL > 0.02 {
-		mortRate += 0.001
+
+	switch {
+	case state.Nh3MgL > 0.80:
+		mortRate += 0.002 // toxicidade aguda próxima ao LC50 (~11.3%/h)
+	case state.Nh3MgL > 0.20:
+		mortRate += 0.0003 // toxicidade moderada (~1.8%/h)
+	case state.Nh3MgL > 0.02:
+		mortRate += 0.00005 // estresse crônico (~0.3%/h)
 	}
-	if state.No2MgL > 2.0 {
-		mortRate += 0.0005
+
+	switch {
+	case state.No2MgL > 10.0:
+		mortRate += 0.0005 // toxicidade aguda (~3.0%/h)
+	case state.No2MgL > 2.0:
+		mortRate += 0.00005 // estresse crônico (~0.3%/h)
 	}
+
 	if mortRate > 0 && state.LivingFishCount > 0 {
 		state.mortalityRemainder += float64(state.LivingFishCount) * mortRate
 		deaths := int(state.mortalityRemainder)
