@@ -381,6 +381,32 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 	return state, mc, outcome
 }
 
+func odBioFactor(odMgL float64) float64 {
+	if odMgL >= 4.0 {
+		return 1.0
+	}
+	if odMgL >= 1.5 {
+		return 0.25 + ((odMgL-1.5)/(4.0-1.5))*(1.0-0.25)
+	}
+	if odMgL <= 0 {
+		return 0.05
+	}
+	return 0.05 + (odMgL/1.5)*(0.25-0.05)
+}
+
+func tempBioFactor(tempC float64) float64 {
+	if tempC >= 25.0 && tempC <= 32.0 {
+		return 1.0
+	}
+	if tempC >= 10.0 && tempC < 25.0 {
+		return 0.20 + ((tempC-10.0)/(25.0-10.0))*(1.0-0.20)
+	}
+	if tempC > 32.0 && tempC <= 38.0 {
+		return 1.0 - ((tempC-32.0)/(38.0-32.0))*(1.0-0.20)
+	}
+	return 0.20
+}
+
 func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyParams, mc minuteContext) (SimulationState, minuteContext) {
 	tanBasalKgMin := (CalculateTANProductionKgDay(mc.dailyFeedKg, input.ProteinPercent, params) / 1440.0) * params.BasalTANFraction
 	tanPostPrandialKgMin := CalculateTANProductionKgDay(mc.tanProcessedKg, input.ProteinPercent, params) * (1.0 - params.BasalTANFraction)
@@ -388,15 +414,26 @@ func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyPara
 	tanProdKgMin := tanBasalKgMin + tanPostPrandialKgMin + tanUneatenKgMin
 	tanAddedMgL := (tanProdKgMin * 1e6) / mc.volL
 
-	biofilterPassRate := 0.0
-	if state.RecirculationActive {
-		biofilterPassRate = ((input.RecirculationFlowM3h / 60.0) / mc.volM3) * state.BiofilterEfficiency
+	odFactor := odBioFactor(state.OdMgL)
+	tempFactor := tempBioFactor(state.TempC)
+	aobEff := state.BiofilterEfficiency * odFactor * tempFactor
+	nobEff := aobEff
+	if odFactor < 0.80 || tempFactor < 0.80 || state.UneatenFeedKg > 0 {
+		nobEff *= 0.65
 	}
 
-	tanOxidizedMgL := state.TanMgL * math.Min(biofilterPassRate, 0.90)
+	aobPassRate := 0.0
+	nobPassRate := 0.0
+	if state.RecirculationActive {
+		hydraulicRate := (input.RecirculationFlowM3h / 60.0) / mc.volM3
+		aobPassRate = hydraulicRate * aobEff
+		nobPassRate = hydraulicRate * nobEff
+	}
+
+	tanOxidizedMgL := state.TanMgL * math.Min(aobPassRate, 0.90)
 	state.TanMgL = math.Max(0, state.TanMgL+tanAddedMgL-tanOxidizedMgL-state.TanMgL*mc.freshRateMin)
 
-	no2OxidizedMgL := state.No2MgL * math.Min(biofilterPassRate*1.2, 0.95)
+	no2OxidizedMgL := state.No2MgL * math.Min(nobPassRate*1.2, 0.95)
 	state.No2MgL = math.Max(0, state.No2MgL+tanOxidizedMgL-no2OxidizedMgL-state.No2MgL*mc.freshRateMin)
 
 	state.Nh3MgL = CalculateNH3MgL(state.TanMgL, state.Ph, state.TempC)

@@ -673,3 +673,79 @@ func TestStepMortalityAndMetrics_RealisticTiers(t *testing.T) {
 		t.Fatalf("expected acute loss at NO2=15.0 (960..980), got %d", s.LivingFishCount)
 	}
 }
+
+func TestBiofilterFactors_ODAndTemp(t *testing.T) {
+	if got := odBioFactor(4.5); got != 1.0 {
+		t.Fatalf("expected odBioFactor=1.0 at OD=4.5, got %v", got)
+	}
+	if got := odBioFactor(2.75); !almostEqual(got, 0.625, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.625 at OD=2.75, got %v", got)
+	}
+	if got := odBioFactor(1.5); !almostEqual(got, 0.25, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.25 at OD=1.5, got %v", got)
+	}
+	if got := odBioFactor(0.75); !almostEqual(got, 0.15, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.15 at OD=0.75, got %v", got)
+	}
+	if got := odBioFactor(0.0); !almostEqual(got, 0.05, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.05 at OD=0.0, got %v", got)
+	}
+	if got := odBioFactor(-0.5); !almostEqual(got, 0.05, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.05 at OD=-0.5, got %v", got)
+	}
+
+	if got := tempBioFactor(28.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 28C, got %v", got)
+	}
+	if got := tempBioFactor(25.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 25C, got %v", got)
+	}
+	if got := tempBioFactor(32.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 32C, got %v", got)
+	}
+	if got := tempBioFactor(17.5); !almostEqual(got, 0.60, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.60 at 17.5C, got %v", got)
+	}
+	if got := tempBioFactor(10.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 10C, got %v", got)
+	}
+	if got := tempBioFactor(35.0); !almostEqual(got, 0.60, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.60 at 35C, got %v", got)
+	}
+	if got := tempBioFactor(38.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 38C, got %v", got)
+	}
+	if got := tempBioFactor(8.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 8C, got %v", got)
+	}
+	if got := tempBioFactor(40.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 40C, got %v", got)
+	}
+}
+
+func TestStepNitrogenCycle_NitriteAccumulatesUnderOrganicOverload(t *testing.T) {
+	input := RunInput{
+		FishCount:            1000,
+		AvgWeightGrams:       140,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.05,
+		DailyFeedRatePercent: 3.0,
+		ProteinPercent:       32.0,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+	}
+	params := DefaultBiologyParams()
+	healthy := NewInitialState(input)
+	overloaded := NewInitialState(input)
+	overloaded.UneatenFeedKg = 2.0
+
+	for m := 1; m <= 60; m++ {
+		healthy = StepMinute(healthy, input, params, m, 0)
+		overloaded = StepMinute(overloaded, input, params, m, 0.05)
+	}
+	if overloaded.No2MgL <= healthy.No2MgL*1.5 {
+		t.Fatalf("expected higher NO2 accumulation under overload (healthy=%.3f, overloaded=%.3f)", healthy.No2MgL, overloaded.No2MgL)
+	}
+}
