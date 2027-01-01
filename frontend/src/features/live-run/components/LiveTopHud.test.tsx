@@ -32,5 +32,40 @@ describe('LiveTopHud', () => {
     expect(
       screen.getByRole('link', { name: /ver relatório individual/i })
     ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /pausar/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /avançar até o fim/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /parar agora/i })
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders temporal controls while simulation is running', () => {
+    render(
+      <MemoryRouter>
+        <LiveTopHud
+          runId="run-1"
+          title="Tanque 01 (50 m³)"
+          topBarStatus="STABLE"
+          topBarLabel="Estável"
+          verb="Simulando"
+          currentMinute={30}
+          plannedMinutes={720}
+          speedMultiplier={1}
+          nextScheduled={null}
+          status="RUNNING"
+          error={null}
+          isReconnecting={false}
+          isFinished={false}
+          onControlSuccess={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('button', { name: /pausar/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /parar agora/i })
+    ).toBeInTheDocument();
   });
 });
