@@ -12,8 +12,8 @@ func TestMapStartCommandPreservesMealMinutesOfDay(t *testing.T) {
 		cmd := messaging.StartCommand{
 			RunID: "run-map-1",
 			Batch: messaging.BatchConfig{
-				FishCount:       1000,
-				FeedMealsPerDay: 3,
+				FishCount:        1000,
+				FeedMealsPerDay:  3,
 				MealMinutesOfDay: originalMeals,
 			},
 			Simulation: messaging.SimulationConfig{

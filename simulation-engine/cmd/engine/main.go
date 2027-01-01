@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"simulador-ras/simulation-engine/internal/config"
 	"simulador-ras/simulation-engine/internal/messaging"
+	"simulador-ras/simulation-engine/internal/observability"
 	"simulador-ras/simulation-engine/internal/resilience"
 	"simulador-ras/simulation-engine/internal/simulation"
 	"slices"
@@ -15,13 +16,38 @@ import (
 )
 
 func main() {
+	observability.SetupLogger()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	cfg := config.Load()
 	if err := config.ValidateProduction(); err != nil {
-		log.Fatalf("Invalid production configuration: %v", err)
+		slog.Error("invalid production configuration", "err", err)
+		os.Exit(1)
 	}
+
+	shutdownTracer, err := observability.InitTracer(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Warn("failed to initialize tracer, continuing without tracing", "err", err)
+	} else {
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if shutdownErr := shutdownTracer(shutdownCtx); shutdownErr != nil {
+				slog.Error("failed to shutdown tracer", "err", shutdownErr)
+			}
+		}()
+	}
+
+	metricsSrv := observability.StartMetricsServer(cfg.MetricsAddr)
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if shutdownErr := metricsSrv.Shutdown(shutdownCtx); shutdownErr != nil {
+			slog.Error("failed to shutdown metrics server", "err", shutdownErr)
+		}
+	}()
 
 	dedup := resilience.NewRedisAlertDeduplicatorWithPassword(
 		cfg.RedisAddr,
@@ -30,46 +56,50 @@ func main() {
 	)
 	defer func() {
 		if err := dedup.Close(); err != nil {
-			log.Printf("Erro ao fechar Redis deduplicator: %v", err)
+			slog.Error("failed to close Redis deduplicator", "err", err)
 		}
 	}()
 
 	mq, err := messaging.Connect(cfg.RabbitMQURL)
 	if err != nil {
-		log.Fatalf("Error connecting to RabbitMQ: %v", err)
+		slog.Error("failed to connect to RabbitMQ", "err", err)
+		os.Exit(1)
 	}
 	defer func() {
 		if err := mq.Close(); err != nil {
-			log.Printf("Erro ao fechar conexão RabbitMQ: %v", err)
+			slog.Error("failed to close RabbitMQ connection", "err", err)
 		}
 	}()
 
 	if err := mq.SetupTopology(); err != nil {
-		log.Fatalf("Error setting up RabbitMQ topology: %v", err)
+		slog.Error("failed to set up RabbitMQ topology", "err", err)
+		os.Exit(1)
 	}
 
 	mgr := simulation.NewRunManager()
-	sink := messaging.NewEventSink(mq)
+	sink := &observableEventSink{next: messaging.NewEventSink(mq)}
 
-	log.Println("Conectado ao RabbitMQ. Aguardando comandos (Ctrl+C para sair).")
+	slog.Info("connected to RabbitMQ, waiting for commands", "metricsAddr", cfg.MetricsAddr)
 
 	err = mq.StartConsumingCommands(
 		ctx,
-		func(cmd messaging.StartCommand) {
+		func(msgCtx context.Context, cmd messaging.StartCommand) {
 			input := mapStartCommand(cmd, sink, dedup)
-			if startErr := mgr.Start(ctx, input); startErr != nil {
-				log.Printf("[run=%s] Erro ao iniciar simulação: %v", cmd.RunID, startErr)
+			if startErr := mgr.Start(msgCtx, input); startErr != nil {
+				observability.LogWithContext(msgCtx, cmd.RunID).Error("failed to start simulation", "err", startErr)
+				return
 			}
+			observability.ActiveRuns.Inc()
 		},
-		func(cmd messaging.ControlCommand) error {
-			return mgr.Dispatch(ctx, cmd.RunID, simulation.RunCommand{
+		func(msgCtx context.Context, cmd messaging.ControlCommand) error {
+			return mgr.Dispatch(msgCtx, cmd.RunID, simulation.RunCommand{
 				Kind:            "CONTROL",
 				Action:          cmd.Action,
 				SpeedMultiplier: cmd.SpeedMultiplier,
 			})
 		},
-		func(cmd messaging.InterveneCommand) error {
-			return mgr.Dispatch(ctx, cmd.RunID, simulation.RunCommand{
+		func(msgCtx context.Context, cmd messaging.InterveneCommand) error {
+			return mgr.Dispatch(msgCtx, cmd.RunID, simulation.RunCommand{
 				Kind:          "INTERVENE",
 				Action:        cmd.Action,
 				EventType:     cmd.EventType,
@@ -79,12 +109,40 @@ func main() {
 		},
 	)
 	if err != nil {
-		log.Fatalf("Error consuming commands: %v", err)
+		slog.Error("error consuming commands", "err", err)
+		os.Exit(1)
 	}
 
-	log.Println("Aguardando simulações ativas finalizarem...")
+	slog.Info("waiting for active simulations to finish")
 	mgr.Wait()
-	log.Println("Encerrando a aplicação...")
+	slog.Info("shutting down application")
+}
+
+type observableEventSink struct {
+	next simulation.EventSink
+}
+
+func (s *observableEventSink) PublishEventApplied(ctx context.Context, data simulation.EventAppliedData) error {
+	return s.next.PublishEventApplied(ctx, data)
+}
+
+func (s *observableEventSink) PublishTelemetryBatch(ctx context.Context, batch simulation.TelemetryBatchData) error {
+	observability.TicksTotal.Add(float64(len(batch.Points)))
+	return s.next.PublishTelemetryBatch(ctx, batch)
+}
+
+func (s *observableEventSink) PublishAlert(ctx context.Context, alert simulation.AlertData) error {
+	observability.AlertsTotal.WithLabelValues(alert.Severity).Inc()
+	return s.next.PublishAlert(ctx, alert)
+}
+
+func (s *observableEventSink) PublishRunCompleted(ctx context.Context, result simulation.RunResult) error {
+	observability.ActiveRuns.Dec()
+	observability.LogWithContext(ctx, result.RunID).Info("simulation run completed",
+		"finalStatus", result.FinalStatus,
+		"totalSimulatedMinutes", result.TotalSimulatedMinutes,
+	)
+	return s.next.PublishRunCompleted(ctx, result)
 }
 
 func mapStartCommand(

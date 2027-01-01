@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
+	"simulador-ras/simulation-engine/internal/observability"
 	"simulador-ras/simulation-engine/internal/simulation"
 	"sync"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
 )
 
 type RabbitMQ struct {
@@ -30,24 +32,24 @@ const (
 )
 
 const (
-	ExchangeName                   = "ras.simulation.events"
-	ExchangeDLX                    = "ras.simulation.dlx"
-	EngineCommandsStartQueue       = "engine.commands.start"
-	EngineCommandsStartDLQQueue    = "engine.commands.start.dlq"
-	EngineCommandsControlQueue     = "engine.commands.control"
-	EngineCommandsControlDLQQueue  = "engine.commands.control.dlq"
-	EngineCommandsInterveneQueue   = "engine.commands.intervene"
+	ExchangeName                    = "ras.simulation.events"
+	ExchangeDLX                     = "ras.simulation.dlx"
+	EngineCommandsStartQueue        = "engine.commands.start"
+	EngineCommandsStartDLQQueue     = "engine.commands.start.dlq"
+	EngineCommandsControlQueue      = "engine.commands.control"
+	EngineCommandsControlDLQQueue   = "engine.commands.control.dlq"
+	EngineCommandsInterveneQueue    = "engine.commands.intervene"
 	EngineCommandsInterveneDLQQueue = "engine.commands.intervene.dlq"
-	RoutingKeyCommandStart         = "simulation.command.start"
-	RoutingKeyCommandControl       = "simulation.command.control"
-	RoutingKeyCommandIntervene     = "simulation.command.intervene"
-	RoutingKeyTelemetryTick        = "simulation.telemetry.tick"
-	RoutingKeyAlertTriggered       = "simulation.alert.triggered"
-	RoutingKeyEventApplied         = "simulation.event.applied"
-	RoutingKeyRunCompleted         = "simulation.run.completed"
-	SimulationEngineConsumerName   = "simulation-engine"
-	MaxCommandRetries              = 5
-	CommandRetryDelay              = 100 * time.Millisecond
+	RoutingKeyCommandStart          = "simulation.command.start"
+	RoutingKeyCommandControl        = "simulation.command.control"
+	RoutingKeyCommandIntervene      = "simulation.command.intervene"
+	RoutingKeyTelemetryTick         = "simulation.telemetry.tick"
+	RoutingKeyAlertTriggered        = "simulation.alert.triggered"
+	RoutingKeyEventApplied          = "simulation.event.applied"
+	RoutingKeyRunCompleted          = "simulation.run.completed"
+	SimulationEngineConsumerName    = "simulation-engine"
+	MaxCommandRetries               = 5
+	CommandRetryDelay               = 100 * time.Millisecond
 )
 
 // DecideCommandDelivery determina se a entrega deve receber Ack, Retry ou ir para DLQ.
@@ -204,9 +206,9 @@ func (r *RabbitMQ) SetupTopology() error {
 // StartConsumingCommands consome as 3 filas de comando (start, control, intervene) em canais dedicados.
 func (r *RabbitMQ) StartConsumingCommands(
 	ctx context.Context,
-	onStart func(StartCommand),
-	onControl func(ControlCommand) error,
-	onIntervene func(InterveneCommand) error,
+	onStart func(context.Context, StartCommand),
+	onControl func(context.Context, ControlCommand) error,
+	onIntervene func(context.Context, InterveneCommand) error,
 ) error {
 	consumeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -256,7 +258,7 @@ func consumeCommandQueue[T any](
 	routingKey string,
 	consumerTag string,
 	getRunID func(T) string,
-	handler func(T) error,
+	handler func(context.Context, T) error,
 ) error {
 	ch, err := r.conn.Channel()
 	if err != nil {
@@ -294,6 +296,23 @@ func consumeCommandQueue[T any](
 	}
 }
 
+func observeAMQPDelivery(
+	ctx context.Context,
+	queue string,
+	headers amqp.Table,
+	fn func(context.Context) error,
+) error {
+	msgCtx := otel.GetTextMapPropagator().Extract(ctx, observability.AmqpHeaderCarrier(headers))
+	msgCtx, span := otel.Tracer("simulation-engine/messaging").Start(msgCtx, "amqp.consume."+queue)
+	defer span.End()
+
+	if err := fn(msgCtx); err != nil {
+		span.RecordError(err)
+		return err
+	}
+	return nil
+}
+
 func handleCommandDelivery[T any](
 	ctx context.Context,
 	r *RabbitMQ,
@@ -301,31 +320,39 @@ func handleCommandDelivery[T any](
 	routingKey string,
 	msg amqp.Delivery,
 	getRunID func(T) string,
-	handler func(T) error,
+	handler func(context.Context, T) error,
 ) {
-	var cmd T
-	if err := json.Unmarshal(msg.Body, &cmd); err != nil || getRunID(cmd) == "" {
-		log.Printf("Mensagem inválida em %s enviada para DLQ (err=%v): %s", queue, err, string(msg.Body))
-		nackToDLQ(queue, msg)
-		return
-	}
+	_ = observeAMQPDelivery(ctx, queue, msg.Headers, func(msgCtx context.Context) error {
+		var cmd T
+		if err := json.Unmarshal(msg.Body, &cmd); err != nil || getRunID(cmd) == "" {
+			observability.AmqpErrorsTotal.Inc()
+			slog.WarnContext(msgCtx, "invalid message sent to DLQ",
+				"queue", queue, "err", err)
+			nackToDLQ(msgCtx, queue, msg)
+			return err
+		}
 
-	var handlerErr error
-	if handler != nil {
-		handlerErr = handler(cmd)
-	}
+		msgCtx = observability.WithRunID(msgCtx, getRunID(cmd))
+		var handlerErr error
+		if handler != nil {
+			handlerErr = handler(msgCtx, cmd)
+		}
 
-	retryCount := extractRetryCount(msg.Headers)
-	switch DecideCommandDelivery(handlerErr, retryCount, MaxCommandRetries) {
-	case DeliveryAck:
-		ackMessage(queue, msg)
-	case DeliveryRetry:
-		retryOrDLQ(ctx, r, queue, routingKey, msg, retryCount)
-	case DeliveryDLQ:
-		log.Printf("Comando em %s enviado para DLQ (runId=%s retries=%d err=%v)",
-			queue, getRunID(cmd), retryCount, handlerErr)
-		nackToDLQ(queue, msg)
-	}
+		retryCount := extractRetryCount(msg.Headers)
+		switch DecideCommandDelivery(handlerErr, retryCount, MaxCommandRetries) {
+		case DeliveryAck:
+			ackMessage(msgCtx, queue, msg)
+		case DeliveryRetry:
+			retryOrDLQ(msgCtx, r, queue, routingKey, msg, retryCount)
+		case DeliveryDLQ:
+			observability.AmqpErrorsTotal.Inc()
+			slog.ErrorContext(msgCtx, "command sent to DLQ",
+				"queue", queue, "retries", retryCount, "err", handlerErr)
+			nackToDLQ(msgCtx, queue, msg)
+			return handlerErr
+		}
+		return nil
+	})
 }
 
 func retryOrDLQ(
@@ -337,22 +364,28 @@ func retryOrDLQ(
 	retryCount int,
 ) {
 	if err := republishWithRetry(ctx, r, routingKey, msg.Body, msg.Headers, retryCount+1); err != nil {
-		log.Printf("Failed to republish retry in %s: %v", queue, err)
-		nackToDLQ(queue, msg)
+		observability.AmqpErrorsTotal.Inc()
+		slog.ErrorContext(ctx, "failed to republish retry",
+			"queue", queue, "err", err)
+		nackToDLQ(ctx, queue, msg)
 		return
 	}
-	ackMessage(queue, msg)
+	ackMessage(ctx, queue, msg)
 }
 
-func ackMessage(queue string, msg amqp.Delivery) {
+func ackMessage(ctx context.Context, queue string, msg amqp.Delivery) {
 	if err := msg.Ack(false); err != nil {
-		log.Printf("Failed to acknowledge message in %s: %v", queue, err)
+		observability.AmqpErrorsTotal.Inc()
+		slog.ErrorContext(ctx, "failed to acknowledge message",
+			"queue", queue, "err", err)
 	}
 }
 
-func nackToDLQ(queue string, msg amqp.Delivery) {
+func nackToDLQ(ctx context.Context, queue string, msg amqp.Delivery) {
 	if err := msg.Nack(false, false); err != nil {
-		log.Printf("Failed to nack message in %s: %v", queue, err)
+		observability.AmqpErrorsTotal.Inc()
+		slog.ErrorContext(ctx, "failed to nack message",
+			"queue", queue, "err", err)
 	}
 }
 
@@ -397,6 +430,7 @@ func republishWithRetry(
 		headers[k] = v
 	}
 	headers["x-retry-count"] = int32(nextRetry)
+	otel.GetTextMapPropagator().Inject(ctx, observability.AmqpHeaderCarrier(headers))
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -419,7 +453,7 @@ func republishWithRetry(
 	)
 }
 
-func (r *RabbitMQ) StartConsuming(ctx context.Context, onStart func(StartCommand)) error {
+func (r *RabbitMQ) StartConsuming(ctx context.Context, onStart func(context.Context, StartCommand)) error {
 	if err := r.consumeChannel.Qos(DefaultPrefetchCount, 0, false); err != nil {
 		return fmt.Errorf("failed to set QoS: %w", err)
 	}
@@ -446,28 +480,34 @@ func (r *RabbitMQ) StartConsuming(ctx context.Context, onStart func(StartCommand
 			if !ok {
 				return fmt.Errorf("channel closed")
 			}
-
-			var cmd StartCommand
-			if err := json.Unmarshal(msg.Body, &cmd); err != nil || cmd.RunID == "" {
-				log.Printf("Mensagem inválida enviada para DLQ (err=%v): %s", err, string(msg.Body))
-				if nackErr := msg.Nack(false, false); nackErr != nil {
-					log.Printf("Failed to nack message: %v", nackErr)
-				}
-				continue
-			}
-
-			log.Printf("StartCommand recebido: runId=%s fishCount=%d durationMin=%d",
-				cmd.RunID, cmd.Batch.FishCount, cmd.Simulation.DurationSimulatedMinutes)
-
-			if onStart != nil {
-				onStart(cmd)
-			}
-
-			if err := msg.Ack(false); err != nil {
-				log.Printf("Failed to acknowledge message: %v", err)
-			}
+			handleStartDelivery(ctx, msg, onStart)
 		}
 	}
+}
+
+func handleStartDelivery(ctx context.Context, msg amqp.Delivery, onStart func(context.Context, StartCommand)) {
+	_ = observeAMQPDelivery(ctx, EngineCommandsStartQueue, msg.Headers, func(msgCtx context.Context) error {
+		var cmd StartCommand
+		if err := json.Unmarshal(msg.Body, &cmd); err != nil || cmd.RunID == "" {
+			observability.AmqpErrorsTotal.Inc()
+			slog.WarnContext(msgCtx, "invalid start command sent to DLQ", "err", err)
+			nackToDLQ(msgCtx, EngineCommandsStartQueue, msg)
+			return err
+		}
+
+		msgCtx = observability.WithRunID(msgCtx, cmd.RunID)
+		slog.InfoContext(msgCtx, "StartCommand received",
+			"fishCount", cmd.Batch.FishCount,
+			"durationMin", cmd.Simulation.DurationSimulatedMinutes,
+		)
+
+		if onStart != nil {
+			onStart(msgCtx, cmd)
+		}
+
+		ackMessage(msgCtx, EngineCommandsStartQueue, msg)
+		return nil
+	})
 }
 
 // PublishJSON serializa o payload em JSON e publica na exchange principal de forma thread-safe.
@@ -477,10 +517,13 @@ func (r *RabbitMQ) PublishJSON(ctx context.Context, routingKey string, payload a
 		return fmt.Errorf("failed to marshal payload for %s: %w", routingKey, err)
 	}
 
+	headers := amqp.Table{}
+	otel.GetTextMapPropagator().Inject(ctx, observability.AmqpHeaderCarrier(headers))
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return r.publishChannel.PublishWithContext(
+	if err := r.publishChannel.PublishWithContext(
 		ctx,
 		ExchangeName, // exchange
 		routingKey,   // routing key
@@ -489,7 +532,13 @@ func (r *RabbitMQ) PublishJSON(ctx context.Context, routingKey string, payload a
 		amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
+			Headers:      headers,
 			Body:         body,
 		},
-	)
+	); err != nil {
+		observability.AmqpErrorsTotal.Inc()
+		return err
+	}
+
+	return nil
 }

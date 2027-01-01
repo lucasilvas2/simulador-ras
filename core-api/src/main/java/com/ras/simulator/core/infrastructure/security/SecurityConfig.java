@@ -43,7 +43,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
-                    auth.requestMatchers("/actuator/health").permitAll();
+                    auth.requestMatchers("/actuator/health", "/actuator/prometheus").permitAll();
                     if (!properties.isApiKeyMode()) {
                         auth.requestMatchers(
                                 "/swagger-ui/**",

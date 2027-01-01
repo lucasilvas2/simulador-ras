@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -71,5 +72,15 @@ class SecurityConfigWebTest {
     void deniesSwaggerApiDocsInApiKeyMode() throws Exception {
         mockMvc.perform(get("/v3/api-docs/test"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void permitsActuatorPrometheusInApiKeyMode() throws Exception {
+        int status = mockMvc.perform(get("/actuator/prometheus"))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+
+        assertThat(status).isNotIn(401, 403);
     }
 }
