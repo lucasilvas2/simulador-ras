@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -105,7 +105,7 @@ function StatusIcon({
   return <Ban className="h-3.5 w-3.5" aria-hidden={true} />;
 }
 
-export function ActionTimelineCard({
+export const ActionTimelineCard = memo(function ActionTimelineCard({
   runId,
   items,
   rejectionError,
@@ -265,4 +265,4 @@ export function ActionTimelineCard({
       )}
     </Card>
   );
-}
+});

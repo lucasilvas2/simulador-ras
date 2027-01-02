@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, WifiOff } from 'lucide-react';
 import type { RunStatus } from '../../../shared/api/types';
@@ -25,7 +26,7 @@ export interface LiveTopHudProps {
   onControlSuccess: (action: ControlAction, nextSpeed?: number) => void;
 }
 
-export function LiveTopHud({
+export const LiveTopHud = memo(function LiveTopHud({
   runId,
   title,
   topBarStatus,
@@ -135,4 +136,4 @@ export function LiveTopHud({
       )}
     </Card>
   );
-}
+});
