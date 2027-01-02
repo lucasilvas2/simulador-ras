@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   Fish,
   Flame,
@@ -29,7 +29,7 @@ const RECENT_WINDOW_MIN = 5;
 const OVERFEED_BADGE_WINDOW_MIN = 15;
 const MIN_HIGHLIGHT_MS = 4000;
 
-export function TankSchematicCard({
+export const TankSchematicCard = memo(function TankSchematicCard({
   latestPoint,
   tank,
   events,
@@ -257,4 +257,4 @@ export function TankSchematicCard({
       </p>
     </Card>
   );
-}
+});

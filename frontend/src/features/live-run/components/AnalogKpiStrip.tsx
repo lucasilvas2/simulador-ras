@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   classifyDissolvedOxygen,
   classifyFeedConversion,
@@ -42,7 +43,7 @@ function cardBorderClass(status: RasStatus | null): string {
   return '';
 }
 
-export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
+export const AnalogKpiStrip = memo(function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
   const odStatus = latestPoint ? classifyDissolvedOxygen(latestPoint.odMgL) : null;
   const survivalStatus = latestPoint
     ? classifySurvival(latestPoint.survivalPct)
@@ -160,4 +161,4 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
       ))}
     </section>
   );
-}
+});

@@ -225,7 +225,6 @@ export function deriveActionTimeline(
     }
 
     const isFuture = fault.startMinute > currentMinute;
-    const diff = Math.max(0, fault.startMinute - currentMinute);
     const canCancel = Boolean(fid) && isFuture && !isTerminal;
     items.push({
       id: `sched-${fid ?? `${fault.type}-${fault.startMinute}`}`,
@@ -237,7 +236,7 @@ export function deriveActionTimeline(
         ...(fault.params ?? {}),
       }),
       subtitle: isFuture
-        ? `Agendada p/ ${formatSimClock(fault.startMinute)} (em ${diff} min)`
+        ? `Agendada p/ ${formatSimClock(fault.startMinute)}`
         : 'Disparando no motor...',
       minute: fault.startMinute,
       status: isFuture ? 'SCHEDULED' : 'FIRING',
@@ -343,4 +342,60 @@ export function deriveActionTimeline(
     if (a.status === 'SCHEDULED') return a.minute - b.minute;
     return b.minute - a.minute;
   });
+}
+
+export function getNextTimelineBoundaryMinute(
+  scheduledFaults: ScheduledFault[],
+  events: RunEvent[],
+  batch: BatchConfig | null | undefined,
+  durationSimulatedMinutes: number | undefined,
+  currentMinute: number
+): number {
+  let nextBoundary = Infinity;
+
+  const cancelledIds = new Set<string>();
+  const appliedByTarget = new Set<string>();
+  const emittedMealMinutes = new Set<number>();
+
+  for (const ev of events) {
+    if (ev.status !== 'APPLIED' && ev.status !== 'CANCELLED') continue;
+    if (ev.kind === 'MEAL_FEED') {
+      emittedMealMinutes.add(ev.simulatedMinute);
+    }
+    if (ev.status !== 'APPLIED') continue;
+    if (
+      (ev.action === 'CANCEL_SCHEDULED' || ev.kind === 'CANCEL_SCHEDULED') &&
+      ev.targetEventId
+    ) {
+      cancelledIds.add(ev.targetEventId);
+    } else if (ev.targetEventId) {
+      appliedByTarget.add(ev.targetEventId);
+    }
+  }
+
+  for (const fault of scheduledFaults) {
+    const fid = fault.faultEventId ?? null;
+    if (fid && (cancelledIds.has(fid) || appliedByTarget.has(fid))) continue;
+    if (fault.startMinute >= currentMinute && fault.startMinute < nextBoundary) {
+      nextBoundary = fault.startMinute;
+    }
+  }
+
+  if (batch && typeof durationSimulatedMinutes === 'number' && durationSimulatedMinutes > 0) {
+    const mealMinutes = resolveMealMinutesOfDay(batch.feedMealsPerDay, batch.mealMinutesOfDay);
+    for (let day = 0; day * 1440 <= durationSimulatedMinutes; day += 1) {
+      for (const m of mealMinutes) {
+        const simMin = day * 1440 + m;
+        if (simMin > durationSimulatedMinutes) break;
+        if (simMin >= currentMinute && !emittedMealMinutes.has(simMin)) {
+          if (simMin < nextBoundary) {
+            nextBoundary = simMin;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return nextBoundary;
 }

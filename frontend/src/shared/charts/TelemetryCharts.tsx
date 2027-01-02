@@ -1,16 +1,5 @@
-import { memo, useMemo, useState } from 'react';
-import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ReferenceArea,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import { memo, useEffect, useMemo, useState } from 'react';
+import type uPlot from 'uplot';
 import {
   ChevronLeft,
   ChevronRight,
@@ -29,6 +18,12 @@ import {
   type FaultWindow,
   type TelemetryEventMarker,
 } from './telemetryMarkers';
+import { UPlotChart } from './UPlotChart';
+import {
+  createRasOverlayPlugin,
+  createTooltipPlugin,
+  formatHourTick,
+} from './uplotPlugins';
 
 export type { FaultWindow, TelemetryEventMarker };
 
@@ -50,126 +45,98 @@ interface ChartPoint extends TelemetryPoint {
   mortalityPct: number;
 }
 
-function formatHourTick(minute: number): string {
-  const hours = Math.floor(minute / 60);
-  const mins = minute % 60;
-  return `${hours.toString().padStart(2, '0')}h${mins.toString().padStart(2, '0')}`;
+interface OverlayConfigState {
+  faultWindows: FaultWindow[];
+  eventMarkers: TelemetryEventMarker[];
+  totalSpanMinutes: number;
 }
 
-function formatTooltipValue(
-  value: number | string | ReadonlyArray<number | string> | undefined,
-  _name: string | number | undefined,
-  item: { dataKey?: unknown }
-): string {
-  const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num)) {
-    return value !== undefined ? String(value) : '';
-  }
-  const decimals = item?.dataKey === 'nh3MgL' ? 3 : 2;
-  return num.toLocaleString('pt-BR', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-}
-
-function renderFaultWindows(
-  faultWindows: FaultWindow[],
-  chartPrefix: string,
-  totalSpanMinutes: number
-) {
-  return faultWindows.map((window, idx) => {
-    const isLatest = idx === faultWindows.length - 1;
-    const widthRatio =
-      totalSpanMinutes > 0
-        ? (window.endMinute - window.startMinute) / totalSpanMinutes
-        : 1;
-    const displayLabel =
-      isLatest && widthRatio >= 0.1 ? window.label : '⚡';
-
-    return (
-      <ReferenceArea
-        key={`${chartPrefix}-fault-${window.startMinute}-${window.endMinute}-${idx}`}
-        x1={window.startMinute}
-        x2={window.endMinute}
-        fill="var(--status-warning-bg)"
-        fillOpacity={0.75}
-        label={{
-          value: displayLabel,
-          position: 'insideTop',
-          fill: 'var(--status-warning-fg)',
-          fontSize: 11,
-          fontWeight: 600,
-        }}
-      />
-    );
-  });
-}
-
-function renderEventMarkers(
-  eventMarkers: TelemetryEventMarker[],
-  chartPrefix: string,
-  totalSpanMinutes: number
-) {
-  const mealMinutes: number[] = [];
-  for (const m of eventMarkers) {
-    if (m.kind === 'MEAL_FEED' || m.kind === 'MEAL_FEED_HYPOXIA') {
-      mealMinutes.push(m.minute);
-    }
-  }
-  const minGap = totalSpanMinutes * 0.12;
-  const tooManyMeals = mealMinutes.length > 4;
-
-  let mealIdx = 0;
-  return eventMarkers.map((marker, idx) => {
-    const key = `${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`;
-    const isMeal =
-      marker.kind === 'MEAL_FEED' || marker.kind === 'MEAL_FEED_HYPOXIA';
-
-    if (isMeal) {
-      const prevGap =
-        mealIdx > 0 ? Math.abs(marker.minute - mealMinutes[mealIdx - 1]) : Infinity;
-      const nextGap =
-        mealIdx + 1 < mealMinutes.length
-          ? Math.abs(mealMinutes[mealIdx + 1] - marker.minute)
-          : Infinity;
-      mealIdx += 1;
-      const isCrowded = tooManyMeals || prevGap < minGap || nextGap < minGap;
-      const displayLabel = isCrowded ? '🍽️' : marker.label;
-      const stroke =
-        marker.kind === 'MEAL_FEED_HYPOXIA'
-          ? 'var(--status-warning-fg)'
-          : '#0284c7';
-
-      return (
-        <ReferenceLine
-          key={key}
-          x={marker.minute}
-          stroke={stroke}
-          strokeDasharray="4 3"
-          label={{
-            value: displayLabel,
-            position: 'insideTopLeft',
-            fill: stroke,
-            fontSize: 10,
-          }}
-        />
-      );
-    }
-
-    return (
-      <ReferenceLine
-        key={key}
-        x={marker.minute}
-        stroke="var(--brand-primary)"
-        strokeDasharray="3 3"
-      />
-    );
-  });
+function createOverlayConfigHolder(initial: OverlayConfigState) {
+  let current = initial;
+  return {
+    get: () => current,
+    set: (next: OverlayConfigState) => {
+      current = next;
+    },
+  };
 }
 
 const MAX_VISIBLE_CHART_POINTS = 360;
 
-export const TelemetryCharts = memo(function TelemetryCharts({
+function TelemetryChartsSkeleton({ compact }: { compact: boolean }) {
+  const chartHeightClass = compact ? 'h-44' : 'h-56';
+
+  return (
+    <div
+      className={compact ? 'space-y-3' : 'space-y-4'}
+      aria-busy="true"
+      aria-label="Carregando gráficos de telemetria"
+    >
+      {(
+        [
+          'Oxigênio Dissolvido (mg/L)',
+          'Biomassa Viva (kg) e Mortalidade',
+          'Amônia (mg/L) e Temperatura (°C)',
+        ] as const
+      ).map((title, idx) => (
+        <Card
+          key={title}
+          className={
+            compact && idx === 0
+              ? 'flex flex-col space-y-2 lg:h-[296px]'
+              : 'space-y-3'
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
+            <span className="font-mono text-xs text-text-muted">
+              {idx === 0
+                ? 'Conectando ao stream e aguardando primeiros pontos...'
+                : 'Aguardando telemetria...'}
+            </span>
+          </div>
+          <div
+            className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton relative w-full overflow-hidden rounded-lg border border-border-default/50`}
+          >
+            <svg
+              aria-hidden={true}
+              viewBox="0 0 400 100"
+              preserveAspectRatio="none"
+              className="h-full w-full opacity-35"
+            >
+              <line
+                x1="0"
+                y1="35"
+                x2="400"
+                y2="35"
+                stroke="var(--brand-primary)"
+                strokeWidth="1"
+                strokeDasharray="4 4"
+              />
+              <line
+                x1="0"
+                y1="70"
+                x2="400"
+                y2="70"
+                stroke="var(--border-strong)"
+                strokeWidth="1"
+                strokeDasharray="4 4"
+              />
+              <path
+                d="M0 52 Q 100 44, 200 50 T 400 46"
+                fill="none"
+                stroke="var(--brand-primary)"
+                strokeWidth="1.5"
+              />
+            </svg>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function TelemetryChartsContent({
   points,
   syncId = 'ras-live',
   faultWindows,
@@ -181,6 +148,7 @@ export const TelemetryCharts = memo(function TelemetryCharts({
   compact = false,
 }: TelemetryChartsProps) {
   const chartHeightClass = compact ? 'h-44' : 'h-56';
+  const chartHeightPx = compact ? 176 : 224;
   const [windowRange, setWindowRange] = useState<[number, number] | null>(null);
   const [showMarkers, setShowMarkers] = useState(true);
 
@@ -273,88 +241,258 @@ export const TelemetryCharts = memo(function TelemetryCharts({
     [resolvedEventMarkers, firstMinute, lastMinute]
   );
 
-  const maxOd = useMemo(() => {
-    let maxVal = 7;
-    for (const p of visibleData) {
-      if (p.odMgL > maxVal) maxVal = p.odMgL;
-    }
-    return Math.ceil(maxVal + 1);
-  }, [visibleData]);
+  const displayedFaultWindows = useMemo(
+    () => (showMarkers ? visibleFaultWindows : []),
+    [showMarkers, visibleFaultWindows]
+  );
 
-  if (points.length === 0) {
-    return (
-      <div
-        className={compact ? 'space-y-3' : 'space-y-4'}
-        aria-busy="true"
-        aria-label="Carregando gráficos de telemetria"
-      >
-        {(
-          [
-            'Oxigênio Dissolvido (mg/L)',
-            'Biomassa Viva (kg) e Mortalidade',
-            'Amônia (mg/L) e Temperatura (°C)',
-          ] as const
-        ).map((title, idx) => (
-          <Card
-            key={title}
-            className={
-              compact && idx === 0
-                ? 'flex flex-col space-y-2 lg:h-[296px]'
-                : 'space-y-3'
-            }
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-text-primary">
-                {title}
-              </h3>
-              <span className="font-mono text-xs text-text-muted">
-                {idx === 0
-                  ? 'Conectando ao stream e aguardando primeiros pontos...'
-                  : 'Aguardando telemetria...'}
-              </span>
-            </div>
-            <div
-              className={`${chartHeightClass} ${compact && idx === 0 ? 'min-h-0 flex-1' : ''} ras-skeleton relative w-full overflow-hidden rounded-lg border border-border-default/50`}
-            >
-              <svg
-                aria-hidden={true}
-                viewBox="0 0 400 100"
-                preserveAspectRatio="none"
-                className="h-full w-full opacity-35"
-              >
-                <line
-                  x1="0"
-                  y1="35"
-                  x2="400"
-                  y2="35"
-                  stroke="var(--brand-primary)"
-                  strokeWidth="1"
-                  strokeDasharray="4 4"
-                />
-                <line
-                  x1="0"
-                  y1="70"
-                  x2="400"
-                  y2="70"
-                  stroke="var(--border-strong)"
-                  strokeWidth="1"
-                  strokeDasharray="4 4"
-                />
-                <path
-                  d="M0 52 Q 100 44, 200 50 T 400 46"
-                  fill="none"
-                  stroke="var(--brand-primary)"
-                  strokeWidth="1.5"
-                />
-              </svg>
-            </div>
-          </Card>
-        ))}
-      </div>
-    );
-  }
+  const displayedEventMarkers = useMemo(
+    () => (showMarkers ? visibleEventMarkers : []),
+    [showMarkers, visibleEventMarkers]
+  );
 
-  const odStroke = 'var(--brand-primary)';
+  const overlayHolder = useMemo(
+    () =>
+      createOverlayConfigHolder({
+        faultWindows: [],
+        eventMarkers: [],
+        totalSpanMinutes: 1,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    overlayHolder.set({
+      faultWindows: displayedFaultWindows,
+      eventMarkers: displayedEventMarkers,
+      totalSpanMinutes,
+    });
+  }, [overlayHolder, displayedFaultWindows, displayedEventMarkers, totalSpanMinutes]);
+
+  const odData = useMemo<uPlot.AlignedData>(
+    () => [
+      visibleData.map((p) => p.simulatedMinute),
+      visibleData.map((p) => p.odMgL),
+    ],
+    [visibleData]
+  );
+
+  const biomassData = useMemo<uPlot.AlignedData>(
+    () => [
+      visibleData.map((p) => p.simulatedMinute),
+      visibleData.map((p) => p.biomassKg),
+      visibleData.map((p) => p.mortalityPct),
+    ],
+    [visibleData]
+  );
+
+  const ammoniaData = useMemo<uPlot.AlignedData>(
+    () => [
+      visibleData.map((p) => p.simulatedMinute),
+      visibleData.map((p) => p.tempC),
+      visibleData.map((p) => p.nh3MgL),
+    ],
+    [visibleData]
+  );
+
+  const odSeries = useMemo<uPlot.Series[]>(
+    () => [
+      {
+        label: 'Tempo',
+        value: (_u, v) => (v == null ? '-' : formatHourTick(v)),
+      },
+      {
+        label: 'OD (mg/L)',
+        stroke: 'var(--brand-primary)',
+        width: 2,
+        points: { show: false },
+      },
+    ],
+    []
+  );
+
+  const biomassSeries = useMemo<uPlot.Series[]>(
+    () => [
+      {
+        label: 'Tempo',
+        value: (_u, v) => (v == null ? '-' : formatHourTick(v)),
+      },
+      {
+        label: 'Biomassa (kg)',
+        scale: 'biomass',
+        stroke: 'var(--brand-primary)',
+        width: 2,
+        points: { show: false },
+      },
+      {
+        label: 'Mortalidade (%)',
+        scale: 'mortality',
+        stroke: 'var(--status-critical-fg)',
+        width: 2,
+        points: { show: false },
+      },
+    ],
+    []
+  );
+
+  const ammoniaSeries = useMemo<uPlot.Series[]>(
+    () => [
+      {
+        label: 'Tempo',
+        value: (_u, v) => (v == null ? '-' : formatHourTick(v)),
+      },
+      {
+        label: 'Temperatura (°C)',
+        scale: 'temp',
+        stroke: 'var(--brand-primary)',
+        width: 2,
+        points: { show: false },
+      },
+      {
+        label: 'NH₃ (mg/L)',
+        scale: 'nh3',
+        stroke: 'var(--status-warning-fg)',
+        width: 2,
+        points: { show: false },
+      },
+    ],
+    []
+  );
+
+  const odScales = useMemo<uPlot.Scales>(
+    () => ({
+      x: { time: false },
+      y: {
+        range: (_u, _min, dataMax) => [
+          0,
+          Math.max(7, Math.ceil((Number.isFinite(dataMax) ? dataMax : 7) + 1)),
+        ],
+      },
+    }),
+    []
+  );
+
+  const biomassScales = useMemo<uPlot.Scales>(
+    () => ({
+      x: { time: false },
+      mortality: { range: [0, 100] },
+    }),
+    []
+  );
+
+  const ammoniaScales = useMemo<uPlot.Scales>(
+    () => ({
+      x: { time: false },
+    }),
+    []
+  );
+
+  const odAxes = useMemo<uPlot.Axis[]>(
+    () => [
+      {
+        scale: 'x',
+        values: (_u, splits) => splits.map((v) => formatHourTick(v)),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+      {
+        scale: 'y',
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+    ],
+    []
+  );
+
+  const biomassAxes = useMemo<uPlot.Axis[]>(
+    () => [
+      {
+        scale: 'x',
+        values: (_u, splits) => splits.map((v) => formatHourTick(v)),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+      {
+        scale: 'biomass',
+        values: (_u, splits) => splits.map((v) => `${v} kg`),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+      {
+        scale: 'mortality',
+        side: 1,
+        values: (_u, splits) => splits.map((v) => `${v}%`),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { show: false },
+      },
+    ],
+    []
+  );
+
+  const ammoniaAxes = useMemo<uPlot.Axis[]>(
+    () => [
+      {
+        scale: 'x',
+        values: (_u, splits) => splits.map((v) => formatHourTick(v)),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+      {
+        scale: 'temp',
+        values: (_u, splits) => splits.map((v) => `${v}°C`),
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { stroke: 'var(--border-default)', dash: [3, 3] },
+      },
+      {
+        scale: 'nh3',
+        side: 1,
+        stroke: 'var(--text-muted)',
+        font: '12px sans-serif',
+        grid: { show: false },
+      },
+    ],
+    []
+  );
+
+  const odPlugins = useMemo<uPlot.Plugin[]>(
+    () => [
+      createRasOverlayPlugin(() => ({
+        showOdBands: true,
+        ...overlayHolder.get(),
+      })),
+      createTooltipPlugin({ seriesKeys: ['odMgL'] }),
+    ],
+    [overlayHolder]
+  );
+
+  const biomassPlugins = useMemo<uPlot.Plugin[]>(
+    () => [
+      createRasOverlayPlugin(() => ({
+        showOdBands: false,
+        ...overlayHolder.get(),
+      })),
+      createTooltipPlugin({ seriesKeys: ['biomassKg', 'mortalityPct'] }),
+    ],
+    [overlayHolder]
+  );
+
+  const ammoniaPlugins = useMemo<uPlot.Plugin[]>(
+    () => [
+      createRasOverlayPlugin(() => ({
+        showOdBands: false,
+        ...overlayHolder.get(),
+      })),
+      createTooltipPlugin({ seriesKeys: ['tempC', 'nh3MgL'] }),
+    ],
+    [overlayHolder]
+  );
 
   const minZoomSpan = Math.min(10, totalLen);
   const currentSpan = endIdx - startIdx + 1;
@@ -404,8 +542,6 @@ export const TelemetryCharts = memo(function TelemetryCharts({
     resolvedEventMarkers.length > 0 || resolvedFaultWindows.length > 0;
   const showMarkerToggle = allowToggleMarkers && hasMarkers;
   const showControlsBar = totalLen >= 10 || showMarkerToggle;
-  const displayedFaultWindows = showMarkers ? visibleFaultWindows : [];
-  const displayedEventMarkers = showMarkers ? visibleEventMarkers : [];
 
   return (
     <div className={compact ? 'ras-fade-in space-y-3' : 'ras-fade-in space-y-4'}>
@@ -513,6 +649,7 @@ export const TelemetryCharts = memo(function TelemetryCharts({
           </div>
         </div>
       )}
+
       {showOd && (
         <Card className={compact ? 'flex flex-col space-y-2 lg:h-[296px]' : 'space-y-3'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -524,77 +661,15 @@ export const TelemetryCharts = memo(function TelemetryCharts({
             </span>
           </div>
           <div className={`${chartHeightClass} ${compact ? 'min-h-0 flex-1' : ''} w-full`}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={visibleData} syncId={syncId}>
-                <CartesianGrid
-                  stroke="var(--border-default)"
-                  strokeDasharray="3 3"
-                />
-                {renderEventMarkers(displayedEventMarkers, 'od', totalSpanMinutes)}
-                <ReferenceArea
-                  y1={0}
-                  y2={3}
-                  fill="var(--status-critical-bg)"
-                  fillOpacity={0.75}
-                />
-                {renderFaultWindows(displayedFaultWindows, 'od', totalSpanMinutes)}
-                <ReferenceLine
-                  y={5}
-                  stroke="var(--status-stable-fg)"
-                  strokeDasharray="4 4"
-                  label={{
-                    value: 'Limiar Ideal (5,0 mg/L)',
-                    position: 'insideTopLeft',
-                    fill: 'var(--status-stable-fg)',
-                    fontSize: 11,
-                  }}
-                />
-                <ReferenceLine
-                  y={3}
-                  stroke="var(--status-critical-fg)"
-                  strokeDasharray="4 4"
-                  label={{
-                    value: 'Limiar Crítico (3,0 mg/L)',
-                    position: 'insideBottomLeft',
-                    fill: 'var(--status-critical-fg)',
-                    fontSize: 11,
-                  }}
-                />
-                <XAxis
-                  dataKey="simulatedMinute"
-                  tickFormatter={formatHourTick}
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                />
-                <YAxis
-                  domain={[0, maxOd]}
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-default)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                  }}
-                  formatter={formatTooltipValue}
-                  labelFormatter={(label) =>
-                    `Tempo simulado: ${formatHourTick(Number(label))}`
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Line
-                  type="monotone"
-                  dataKey="odMgL"
-                  name="OD (mg/L)"
-                  stroke={odStroke}
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            <UPlotChart
+              data={odData}
+              series={odSeries}
+              axes={odAxes}
+              scales={odScales}
+              plugins={odPlugins}
+              syncId={syncId}
+              height={chartHeightPx}
+            />
           </div>
         </Card>
       )}
@@ -610,69 +685,15 @@ export const TelemetryCharts = memo(function TelemetryCharts({
             </span>
           </div>
           <div className={`${chartHeightClass} w-full`}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={visibleData} syncId={syncId}>
-                <CartesianGrid
-                  stroke="var(--border-default)"
-                  strokeDasharray="3 3"
-                />
-                {renderEventMarkers(displayedEventMarkers, 'bio', totalSpanMinutes)}
-                {renderFaultWindows(displayedFaultWindows, 'bio', totalSpanMinutes)}
-                <XAxis
-                  dataKey="simulatedMinute"
-                  tickFormatter={formatHourTick}
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                />
-                <YAxis
-                  yAxisId="biomass"
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                  unit=" kg"
-                />
-                <YAxis
-                  yAxisId="mortality"
-                  orientation="right"
-                  domain={[0, 100]}
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                  unit="%"
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-default)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                  }}
-                  formatter={formatTooltipValue}
-                  labelFormatter={(label) =>
-                    `Tempo simulado: ${formatHourTick(Number(label))}`
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Line
-                  yAxisId="biomass"
-                  type="monotone"
-                  dataKey="biomassKg"
-                  name="Biomassa (kg)"
-                  stroke="var(--brand-primary)"
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  yAxisId="mortality"
-                  type="monotone"
-                  dataKey="mortalityPct"
-                  name="Mortalidade (%)"
-                  stroke="var(--status-critical-fg)"
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            <UPlotChart
+              data={biomassData}
+              series={biomassSeries}
+              axes={biomassAxes}
+              scales={biomassScales}
+              plugins={biomassPlugins}
+              syncId={syncId}
+              height={chartHeightPx}
+            />
           </div>
         </Card>
       )}
@@ -688,70 +709,30 @@ export const TelemetryCharts = memo(function TelemetryCharts({
             </span>
           </div>
           <div className={`${chartHeightClass} w-full`}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={visibleData} syncId={syncId}>
-                <CartesianGrid
-                  stroke="var(--border-default)"
-                  strokeDasharray="3 3"
-                />
-                {renderEventMarkers(displayedEventMarkers, 'nh3', totalSpanMinutes)}
-                {renderFaultWindows(displayedFaultWindows, 'nh3', totalSpanMinutes)}
-                <XAxis
-                  dataKey="simulatedMinute"
-                  tickFormatter={formatHourTick}
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                />
-                <YAxis
-                  yAxisId="temp"
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                  unit="°C"
-                />
-                <YAxis
-                  yAxisId="nh3"
-                  orientation="right"
-                  stroke="var(--text-muted)"
-                  fontSize={12}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-default)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                  }}
-                  formatter={formatTooltipValue}
-                  labelFormatter={(label) =>
-                    `Tempo simulado: ${formatHourTick(Number(label))}`
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Line
-                  yAxisId="temp"
-                  type="monotone"
-                  dataKey="tempC"
-                  name="Temperatura (°C)"
-                  stroke="var(--brand-primary)"
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  yAxisId="nh3"
-                  type="monotone"
-                  dataKey="nh3MgL"
-                  name="NH₃ (mg/L)"
-                  stroke="var(--status-warning-fg)"
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            <UPlotChart
+              data={ammoniaData}
+              series={ammoniaSeries}
+              axes={ammoniaAxes}
+              scales={ammoniaScales}
+              plugins={ammoniaPlugins}
+              syncId={syncId}
+              height={chartHeightPx}
+            />
           </div>
         </Card>
       )}
     </div>
   );
+}
+
+/**
+ * Renders synchronized uPlot telemetry charts for OD, biomass/mortality, and ammonia/temperature.
+ */
+export const TelemetryCharts = memo(function TelemetryCharts(
+  props: TelemetryChartsProps
+) {
+  if (props.points.length === 0) {
+    return <TelemetryChartsSkeleton compact={Boolean(props.compact)} />;
+  }
+  return <TelemetryChartsContent {...props} />;
 });
