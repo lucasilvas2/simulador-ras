@@ -1,72 +1,104 @@
-import type { ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type uPlot from 'uplot';
 import type { RunEvent, TelemetryPoint } from '../api/types';
 import { TelemetryCharts } from './TelemetryCharts';
 
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="responsive-container">{children}</div>
-  ),
-  LineChart: ({
-    data,
-    children,
-  }: {
-    data?: Array<{ simulatedMinute: number }>;
-    children?: ReactNode;
-  }) => (
-    <div
-      data-testid="line-chart"
-      data-minutes={data ? data.map((d) => d.simulatedMinute).join(',') : ''}
-    >
-      {children}
-    </div>
-  ),
-  CartesianGrid: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-  Legend: () => null,
-  Line: ({ dataKey, stroke }: { dataKey?: string; stroke?: string }) => (
-    <div
-      data-testid="chart-line"
-      data-key={dataKey ?? ''}
-      data-stroke={stroke ?? ''}
-    />
-  ),
-  ReferenceArea: ({
-    label,
-  }: {
-    label?: string | { value?: string };
-  }) => {
-    const resolvedLabel =
-      typeof label === 'string'
-        ? label
-        : typeof label === 'object' && label !== null
-          ? (label.value ?? '')
-          : '';
-    return <div data-testid="reference-area" data-label={resolvedLabel} />;
-  },
-  ReferenceLine: ({
-    x,
-    stroke,
-    strokeDasharray,
-    label,
-  }: {
-    x?: number | string;
-    stroke?: string;
-    strokeDasharray?: string;
-    label?: { value?: string };
-  }) => (
-    <div
-      data-testid="reference-line"
-      data-x={String(x ?? '')}
-      data-stroke={stroke ?? ''}
-      data-dasharray={strokeDasharray ?? ''}
-      data-label={typeof label === 'object' && label !== null ? (label.value ?? '') : ''}
-    />
-  ),
-}));
+interface CapturedUPlotInstance {
+  opts: uPlot.Options;
+  data: uPlot.AlignedData;
+  setData: ReturnType<typeof vi.fn>;
+  setSize: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+}
+
+const uplotInstances: CapturedUPlotInstance[] = [];
+
+vi.mock('uplot', () => {
+  const MockUPlot = vi.fn().mockImplementation(
+    (opts: uPlot.Options, data: uPlot.AlignedData) => {
+      const instance: CapturedUPlotInstance = {
+        opts,
+        data,
+        setData: vi.fn((nextData: uPlot.AlignedData) => {
+          instance.data = nextData;
+        }),
+        setSize: vi.fn(),
+        destroy: vi.fn(),
+      };
+      uplotInstances.push(instance);
+      return instance;
+    }
+  );
+  (MockUPlot as unknown as { sync: ReturnType<typeof vi.fn> }).sync = vi.fn();
+  return { default: MockUPlot };
+});
+
+function runDrawHooks(opts: uPlot.Options, totalSpanMax = 100) {
+  const fillTextCalls: Array<{ text: string; x: number; y: number }> = [];
+  const strokeCalls: Array<{ strokeStyle: string }> = [];
+  const valToPosXCalls: number[] = [];
+
+  let currentStroke = '';
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    fillRect: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(() => {
+      strokeCalls.push({ strokeStyle: currentStroke });
+    }),
+    setLineDash: vi.fn(),
+    fillText: vi.fn((text: string, x: number, y: number) => {
+      fillTextCalls.push({ text, x, y });
+    }),
+    fillStyle: '',
+    get strokeStyle() {
+      return currentStroke;
+    },
+    set strokeStyle(v: string) {
+      currentStroke = v;
+    },
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'top',
+  } as unknown as CanvasRenderingContext2D;
+
+  const root = document.createElement('div');
+  const over = document.createElement('div');
+  root.appendChild(over);
+
+  const mockU = {
+    root,
+    over,
+    ctx,
+    bbox: { left: 40, top: 10, width: 400, height: 200 },
+    valToPos: vi.fn((val: number, scaleKey: string) => {
+      if (scaleKey === 'x') {
+        valToPosXCalls.push(val);
+        return 40 + (val / Math.max(1, totalSpanMax)) * 400;
+      }
+      return 10 + (200 - (val / 10) * 200);
+    }),
+  } as unknown as uPlot;
+
+  for (const plugin of opts.plugins ?? []) {
+    const draw = plugin.hooks?.draw;
+    if (Array.isArray(draw)) {
+      for (const fn of draw) fn?.(mockU);
+    } else {
+      draw?.(mockU);
+    }
+  }
+
+  return { ctx, fillTextCalls, strokeCalls, valToPosXCalls };
+}
 
 const pts: TelemetryPoint[] = [
   {
@@ -91,6 +123,13 @@ const pts: TelemetryPoint[] = [
 ];
 
 describe('TelemetryCharts', () => {
+  beforeEach(() => {
+    uplotInstances.length = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      {} as CanvasRenderingContext2D
+    );
+  });
+
   it('renders charts with compact height and eventMarkers without crashing', () => {
     const { container } = render(
       <TelemetryCharts
@@ -109,7 +148,11 @@ describe('TelemetryCharts', () => {
     expect(
       screen.getByText('Biomassa Viva (kg) e Mortalidade')
     ).toBeInTheDocument();
+    expect(
+      screen.getByText('Amônia (mg/L) e Temperatura (°C)')
+    ).toBeInTheDocument();
     expect(container.querySelectorAll('.h-44')).toHaveLength(3);
+    expect(uplotInstances).toHaveLength(3);
   });
 
   it('renders skeleton chart cards preserving layout height when points are empty', () => {
@@ -120,9 +163,10 @@ describe('TelemetryCharts', () => {
     expect(
       screen.getByText(/Conectando ao stream e aguardando primeiros pontos/i)
     ).toBeInTheDocument();
+    expect(uplotInstances).toHaveLength(0);
   });
 
-  it('renders MEAL_FEED and MEAL_FEED_HYPOXIA markers as ReferenceLine without extra ReferenceArea bands', () => {
+  it('renders MEAL_FEED and MEAL_FEED_HYPOXIA markers as dashed vertical lines without fault bands', () => {
     const spanPoints: TelemetryPoint[] = [
       { ...pts[0], simulatedMinute: 0 },
       { ...pts[0], simulatedMinute: 1440 },
@@ -147,20 +191,18 @@ describe('TelemetryCharts', () => {
       />
     );
 
-    expect(screen.queryAllByTestId('reference-area')).toHaveLength(0);
+    expect(uplotInstances).toHaveLength(1);
+    const { ctx, fillTextCalls, strokeCalls, valToPosXCalls } = runDrawHooks(
+      uplotInstances[0].opts,
+      1440
+    );
 
-    const lines = screen.getAllByTestId('reference-line');
-    expect(lines).toHaveLength(2);
-
-    expect(lines[0]).toHaveAttribute('data-x', '420');
-    expect(lines[0]).toHaveAttribute('data-stroke', '#0284c7');
-    expect(lines[0]).toHaveAttribute('data-dasharray', '4 3');
-    expect(lines[0]).toHaveAttribute('data-label', '🍽️ 07h00');
-
-    expect(lines[1]).toHaveAttribute('data-x', '660');
-    expect(lines[1]).toHaveAttribute('data-stroke', 'var(--status-warning-fg)');
-    expect(lines[1]).toHaveAttribute('data-dasharray', '4 3');
-    expect(lines[1]).toHaveAttribute('data-label', '🍽️ 11h00');
+    expect(ctx.fillRect).not.toHaveBeenCalled();
+    expect(valToPosXCalls).toEqual([420, 660]);
+    expect(ctx.setLineDash).toHaveBeenCalledWith([4, 3]);
+    expect(strokeCalls[0].strokeStyle).toBe('#0284c7');
+    expect(strokeCalls[1].strokeStyle).toBe('#b45309');
+    expect(fillTextCalls.map((c) => c.text)).toEqual(['🍽️ 07h00', '🍽️ 11h00']);
   });
 
   it('keeps OD line stroke in var(--brand-primary) instead of red even when odMgL drops below 3.0', () => {
@@ -171,9 +213,15 @@ describe('TelemetryCharts', () => {
       />
     );
 
-    const odLine = screen.getByTestId('chart-line');
-    expect(odLine).toHaveAttribute('data-key', 'odMgL');
-    expect(odLine).toHaveAttribute('data-stroke', 'var(--brand-primary)');
+    expect(uplotInstances).toHaveLength(1);
+    const odSeries = uplotInstances[0].opts.series[1];
+    expect(odSeries.label).toBe('OD (mg/L)');
+    expect(odSeries.stroke).toBe('var(--brand-primary)');
+
+    const { fillTextCalls, ctx } = runDrawHooks(uplotInstances[0].opts, 60);
+    expect(ctx.fillRect).toHaveBeenCalled();
+    expect(fillTextCalls.map((c) => c.text)).toContain('Limiar Ideal (5,0 mg/L)');
+    expect(fillTextCalls.map((c) => c.text)).toContain('Limiar Crítico (3,0 mg/L)');
   });
 
   it('compacts older faultWindows to ⚡ icon while keeping full label on the latest wide window', () => {
@@ -192,10 +240,11 @@ describe('TelemetryCharts', () => {
       />
     );
 
-    const areas = screen.getAllByTestId('reference-area');
-    expect(areas).toHaveLength(2);
-    expect(areas[0]).toHaveAttribute('data-label', '⚡');
-    expect(areas[1]).toHaveAttribute('data-label', '⚡ Queda de Energia');
+    const { fillTextCalls } = runDrawHooks(uplotInstances[0].opts, 100);
+    expect(fillTextCalls.map((c) => c.text)).toEqual([
+      '⚡',
+      '⚡ Queda de Energia',
+    ]);
   });
 
   it('compacts crowded MEAL_FEED markers to 🍽️ and expands when zoomed in and resets with Ver tudo', () => {
@@ -218,8 +267,8 @@ describe('TelemetryCharts', () => {
     );
 
     expect(screen.getByText(/Visão completa/i)).toBeInTheDocument();
-    const crowdedLines = screen.getAllByTestId('reference-line');
-    expect(crowdedLines[0]).toHaveAttribute('data-label', '🍽️');
+    const initialDraw = runDrawHooks(uplotInstances[0].opts, 2340);
+    expect(initialDraw.fillTextCalls.some((c) => c.text === '🍽️')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Aumentar zoom/i }));
     expect(screen.getByText(/Intervalo:/i)).toBeInTheDocument();
@@ -228,10 +277,11 @@ describe('TelemetryCharts', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Aumentar zoom/i }));
-    const zoomedLines = screen.getAllByTestId('reference-line');
-    expect(zoomedLines.some((l) => l.getAttribute('data-label') === '🍽️ 35h00')).toBe(
-      true
-    );
+    const latest = uplotInstances[uplotInstances.length - 1];
+    const zoomedDraw = runDrawHooks(latest.opts, 2340);
+    expect(
+      zoomedDraw.fillTextCalls.some((c) => c.text === '🍽️ 35h00')
+    ).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Ver tudo/i }));
     expect(screen.getByText(/Visão completa/i)).toBeInTheDocument();
@@ -259,10 +309,7 @@ describe('TelemetryCharts', () => {
       />
     );
 
-    const chart = screen.getByTestId('line-chart');
-    const minutes = (chart.getAttribute('data-minutes') ?? '')
-      .split(',')
-      .map(Number);
+    const minutes = Array.from(uplotInstances[0].data[0]);
     expect(minutes).toContain(422);
     expect(minutes).toContain(432);
     expect(minutes).toContain(661);
@@ -311,19 +358,14 @@ describe('TelemetryCharts', () => {
       />
     );
 
-    const areas = screen.getAllByTestId('reference-area');
-    expect(areas).toHaveLength(1);
-    expect(areas[0]).toHaveAttribute('data-label', '⚡ Queda de Energia');
-
-    const lines = screen.getAllByTestId('reference-line');
-    expect(lines.some((l) => l.getAttribute('data-x') === '30')).toBe(true);
-    expect(
-      lines.some(
-        (l) =>
-          l.getAttribute('data-x') === '90' &&
-          l.getAttribute('data-label') === '🍽️ 01h30'
-      )
-    ).toBe(true);
+    const { fillTextCalls, valToPosXCalls } = runDrawHooks(
+      uplotInstances[0].opts,
+      120
+    );
+    expect(fillTextCalls.map((c) => c.text)).toContain('⚡ Queda de Energia');
+    expect(fillTextCalls.map((c) => c.text)).toContain('🍽️ 01h30');
+    expect(valToPosXCalls).toContain(30);
+    expect(valToPosXCalls).toContain(90);
   });
 
   it('toggles markers and faultWindows visibility when allowToggleMarkers is true', () => {
@@ -372,17 +414,32 @@ describe('TelemetryCharts', () => {
 
     const toggleBtn = screen.getByRole('button', { name: /Marcadores/i });
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getAllByTestId('reference-area')).toHaveLength(1);
-    expect(screen.getAllByTestId('reference-line').length).toBeGreaterThan(0);
+    const firstDraw = runDrawHooks(
+      uplotInstances[uplotInstances.length - 1].opts,
+      120
+    );
+    expect(firstDraw.fillTextCalls.map((c) => c.text)).toContain(
+      '⚡ Queda de Energia'
+    );
+    expect(firstDraw.fillTextCalls.map((c) => c.text)).toContain('🍽️ 01h30');
 
     fireEvent.click(toggleBtn);
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryAllByTestId('reference-area')).toHaveLength(0);
-    expect(screen.queryAllByTestId('reference-line')).toHaveLength(0);
+    const hiddenDraw = runDrawHooks(
+      uplotInstances[uplotInstances.length - 1].opts,
+      120
+    );
+    expect(hiddenDraw.fillTextCalls).toHaveLength(0);
 
     fireEvent.click(toggleBtn);
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getAllByTestId('reference-area')).toHaveLength(1);
-    expect(screen.getAllByTestId('reference-line').length).toBeGreaterThan(0);
+    const restoredDraw = runDrawHooks(
+      uplotInstances[uplotInstances.length - 1].opts,
+      120
+    );
+    expect(restoredDraw.fillTextCalls.map((c) => c.text)).toContain(
+      '⚡ Queda de Energia'
+    );
+    expect(restoredDraw.fillTextCalls.map((c) => c.text)).toContain('🍽️ 01h30');
   });
 });

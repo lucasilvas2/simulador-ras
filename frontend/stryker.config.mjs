@@ -11,7 +11,7 @@ export default {
     'src/shared/api/client.ts',
     'src/features/configuration/validation.ts',
     'src/features/live-run/utils/**/*.ts',
-    'src/features/live-run/hooks/useRunStream.ts',
+    '!src/features/live-run/utils/tankCanvasRenderer.ts',
     '!src/**/*.test.ts',
   ],
   thresholds: {

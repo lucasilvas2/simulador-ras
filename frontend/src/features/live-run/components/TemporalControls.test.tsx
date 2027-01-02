@@ -39,4 +39,18 @@ describe('TemporalControls', () => {
       expect(onControlSuccess).toHaveBeenCalledWith('SET_SPEED', 5);
     });
   });
+
+  it('exibe a legenda discreta da base temporal 1x = 10 min simulados/s', () => {
+    render(
+      <TemporalControls
+        runId="run-123"
+        status="RUNNING"
+        speedMultiplier={1}
+      />
+    );
+
+    expect(
+      screen.getByText('Base 1x = 10 min simulados/s')
+    ).toBeInTheDocument();
+  });
 });

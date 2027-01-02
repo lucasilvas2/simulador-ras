@@ -124,6 +124,10 @@ export function TemporalControls({
         </Button>
       </div>
 
+      <span className="text-xs text-text-muted">
+        Base 1x = 10 min simulados/s
+      </span>
+
       {controlError && (
         <p role="alert" className="text-xs font-medium text-status-critical-fg">
           {controlError}

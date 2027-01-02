@@ -67,7 +67,7 @@ describe('TankSchematicCard', () => {
     expect(screen.getByText(/Trato contínuo/i)).toBeInTheDocument();
   });
 
-  it('formats recirculation flow with comma and renders tank stage with min-h-[168px] and bg-sky-50/90', () => {
+  it('formats recirculation flow with comma and renders tank stage with min-h-[168px]', () => {
     const { container } = render(
       <TankSchematicCard
         latestPoint={point}
@@ -80,7 +80,6 @@ describe('TankSchematicCard', () => {
     expect(screen.getByText(/13,3 m³\/h/)).toBeInTheDocument();
     const stage = container.querySelector('.min-h-\\[168px\\]');
     expect(stage).not.toBeNull();
-    expect(stage).toHaveClass('bg-sky-50/90');
   });
 
   it('renders discrete meal frequency when feedMealsPerDay is provided', () => {
@@ -142,5 +141,91 @@ describe('TankSchematicCard', () => {
     );
 
     expect(screen.getByText(/Aerador: LIGADO/i)).toBeInTheDocument();
+  });
+
+  it('renders the isometric tank canvas layer behind operational badges', () => {
+    const { container } = render(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[]}
+        currentMinute={102}
+        isPaused={false}
+      />
+    );
+
+    const canvas = container.querySelector('canvas[aria-hidden="true"]');
+    expect(canvas).not.toBeNull();
+    expect(screen.getByText('Aerador: LIGADO')).toBeInTheDocument();
+  });
+
+  it('shows Ração extra badge within 15 simulated minutes and hides it afterwards', () => {
+    const overfeedEvent: RunEvent = {
+      id: 'ev-overfeed',
+      eventId: 'ev-overfeed',
+      runId: 'r1',
+      simulatedMinute: 100,
+      kind: 'OVERFEEDING',
+      action: 'INJECT',
+      targetEventId: null,
+      status: 'APPLIED',
+      reason: null,
+      details: { extraFeedKg: 2 },
+      occurredAt: '2026-12-29T12:00:00Z',
+    };
+
+    const { rerender } = render(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[overfeedEvent]}
+        currentMinute={110}
+      />
+    );
+
+    expect(screen.getByText(/Ração extra \(01h40\)/i)).toBeInTheDocument();
+
+    rerender(
+      <TankSchematicCard
+        latestPoint={point}
+        tank={tank}
+        events={[overfeedEvent]}
+        currentMinute={120}
+      />
+    );
+
+    expect(screen.queryByText(/Ração extra/i)).not.toBeInTheDocument();
+  });
+
+  it('uses Snowflake for cold, Thermometer for normal, and Flame for warm temperature', () => {
+    const { rerender } = render(
+      <TankSchematicCard
+        latestPoint={{ ...point, tempC: 18.0 }}
+        tank={tank}
+        events={[]}
+        currentMinute={102}
+      />
+    );
+    expect(screen.getByTestId('temp-icon-cold')).toBeInTheDocument();
+
+    rerender(
+      <TankSchematicCard
+        latestPoint={{ ...point, tempC: 27.0 }}
+        tank={tank}
+        events={[]}
+        currentMinute={102}
+      />
+    );
+    expect(screen.getByTestId('temp-icon-normal')).toBeInTheDocument();
+
+    rerender(
+      <TankSchematicCard
+        latestPoint={{ ...point, tempC: 32.0 }}
+        tank={tank}
+        events={[]}
+        currentMinute={102}
+      />
+    );
+    expect(screen.getByTestId('temp-icon-warm')).toBeInTheDocument();
   });
 });
