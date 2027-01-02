@@ -3,6 +3,7 @@ import type { RunEvent, ScheduledFault } from '../../../shared/api/types';
 import {
   deriveActionTimeline,
   deriveEventMarkers,
+  getNextTimelineBoundaryMinute,
   resolveMealMinutesOfDay,
 } from './deriveActionTimeline';
 
@@ -346,5 +347,46 @@ describe('deriveActionTimeline — MEAL_FEED e agenda discreta', () => {
 
     const items = deriveActionTimeline([], [legacyIntervene], 10, false);
     expect(items[0].title).toBe('Intervenção operacional');
+  });
+});
+
+describe('getNextTimelineBoundaryMinute', () => {
+  it('returns the earliest future scheduled fault or upcoming meal minute', () => {
+    const boundary = getNextTimelineBoundaryMinute(
+      [
+        { faultEventId: 'f1', type: 'AERATION_OFF', startMinute: 180, durationMinutes: 30 },
+        { faultEventId: 'f2', type: 'TEMP_CHANGE', startMinute: 300 },
+      ],
+      [],
+      {
+        fishCount: 1000,
+        initialAvgWeightGrams: 500,
+        waterTempCelsius: 28,
+        ph: 7.2,
+        alkalinityMgLCaCO3: 80,
+        dailyFeedRatePercent: 3,
+        feedMealsPerDay: 2,
+        proteinPercent: 32,
+      },
+      1440,
+      60
+    );
+
+    expect(boundary).toBe(180);
+  });
+
+  it('returns Infinity when no future faults or meals remain', () => {
+    const boundary = getNextTimelineBoundaryMinute([], [], null, 1440, 1400);
+    expect(boundary).toBe(Infinity);
+  });
+
+  it('formats scheduled fault subtitle without continuous minute countdown', () => {
+    const items = deriveActionTimeline(
+      [{ faultEventId: 'f1', type: 'AERATION_OFF', startMinute: 180, durationMinutes: 30 }],
+      [],
+      60,
+      false
+    );
+    expect(items[0].subtitle).toBe('Agendada p/ 03h00');
   });
 });

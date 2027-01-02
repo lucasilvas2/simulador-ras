@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   AlertTriangle,
   Flame,
@@ -60,7 +60,7 @@ function getLatestTempChange(events: RunEvent[]): RunEvent | null {
   return latest;
 }
 
-export function InterventionPanel({
+export const InterventionPanel = memo(function InterventionPanel({
   runId,
   runStatus,
   events,
@@ -359,4 +359,4 @@ export function InterventionPanel({
       )}
     </Card>
   );
-}
+});
