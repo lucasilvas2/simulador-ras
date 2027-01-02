@@ -580,6 +580,52 @@ func TestStepTemperature_GradualCooling10m3(t *testing.T) {
 	}
 }
 
+func TestEffectiveFCR_ByWeightStage(t *testing.T) {
+	if got := effectiveFCR(5.0, 1.20); !almostEqual(got, 0.70, 1e-6) {
+		t.Fatalf("expected 0.70 at 5g, got %v", got)
+	}
+	if got := effectiveFCR(150.0, 1.20); !almostEqual(got, 1.20, 1e-6) {
+		t.Fatalf("expected 1.20 at 150g, got %v", got)
+	}
+	if got := effectiveFCR(300.0, 1.20); !almostEqual(got, 1.20, 1e-6) {
+		t.Fatalf("expected 1.20 above 150g, got %v", got)
+	}
+	mid := effectiveFCR(77.5, 1.20)
+	if !almostEqual(mid, 0.95, 1e-6) {
+		t.Fatalf("expected 0.95 at midpoint 77.5g, got %v", mid)
+	}
+}
+
+func TestStepMinute_Nursery80DaysApproachesEmbrapaBenchmark(t *testing.T) {
+	input := RunInput{
+		RunID:                "nursery-embrapa-80d",
+		FishCount:            33,
+		AvgWeightGrams:       5.0,
+		TankVolumeM3:         1.0,
+		TotalSystemVolumeM3:  1.33,
+		DailyFeedRatePercent: 3.5,
+		FeedMealsPerDay:      4,
+		ProteinPercent:       30.0,
+		WaterTempCelsius:     26.0,
+		PH:                   7.2,
+		AlkalinityMgLCaCO3:   90.0,
+		AerationCapacity:     1.0,
+		RecirculationFlowM3h: 1.33,
+		FreshWaterFlowM3h:    0.02,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+	for m := 1; m <= 80*1440; m++ {
+		state = StepMinute(state, input, params, m, 0)
+	}
+	if state.AvgWeightGrams < 110.0 || state.AvgWeightGrams > 180.0 {
+		t.Fatalf("expected nursery final weight near Embrapa 146g range [110, 180], got %.2fg", state.AvgWeightGrams)
+	}
+	if state.Fcr < 0.70 || state.Fcr > 1.10 {
+		t.Fatalf("expected nursery FCR in [0.70, 1.10], got %.2f", state.Fcr)
+	}
+}
+
 func TestStepTemperature_ZeroTargetFallbackDoesNotDrift(t *testing.T) {
 	input := RunInput{TankVolumeM3: 10.0}
 	state := SimulationState{TempC: 27.0} // TargetTempC omitido (0)
