@@ -62,6 +62,8 @@ Escopo: Cultivo de tilápias (*Oreochromis niloticus*) em Sistema de Recirculaç
   3. **Vetores opostos do pH:** `pH < 7,0` reduz a eficiência das bactérias nitrificantes; `pH > 7,5` eleva o risco de toxicidade por `NH3`. O ponto de ajuste recomendado para o biofiltro é `pH 7,0–7,5`.
   4. **Temperatura no biofiltro:** A taxa de nitrificação opera entre `10 °C e 35 °C` (ótimo em `~30 °C`).
 
+> **Decisão de escopo do simulador (Alcalinidade tamponada):** Embora a nitrificação real consuma `7,14 kg CaCO3 / kg TAN` oxidado, o simulador mantém a alcalinidade estável no valor inicial configurado (assumindo sistema tamponado/controlado automaticamente), evitando exigir dosagem manual de bicarbonato/cal durante a execução.
+
 ### 2.4. Acoplamento Respiração / Carga Orgânica–`CO2`–`OD`–`pH`
 - A respiração dos peixes e a oxidação de matéria orgânica por bactérias heterotróficas consomem `O2` e produzem `CO2` e amônia.
 - O acúmulo de `CO2` acidifica a água (reduz o `pH`) e prejudica a respiração dos peixes mesmo com `OD` adequado.

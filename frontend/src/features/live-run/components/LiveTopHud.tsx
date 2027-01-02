@@ -68,7 +68,7 @@ export function LiveTopHud({
               {plannedMinutes > 0
                 ? ` / ${formatSimClock(plannedMinutes)}`
                 : ''}{' '}
-              · {speedMultiplier}x (1 s = {speedMultiplier} min)
+              · {speedMultiplier}x (1 s = {speedMultiplier * 10} min)
             </span>
 
             {plannedMinutes > 0 && (
@@ -97,12 +97,14 @@ export function LiveTopHud({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <TemporalControls
-            runId={runId}
-            status={status}
-            speedMultiplier={speedMultiplier}
-            onControlSuccess={onControlSuccess}
-          />
+          {!isFinished && (
+            <TemporalControls
+              runId={runId}
+              status={status}
+              speedMultiplier={speedMultiplier}
+              onControlSuccess={onControlSuccess}
+            />
+          )}
           {isFinished && (
             <Link to={`/runs/${encodeURIComponent(runId)}/relatorio`}>
               <Button variant="primary" size="sm">

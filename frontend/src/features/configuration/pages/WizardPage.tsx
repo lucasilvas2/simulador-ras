@@ -539,7 +539,7 @@ export function WizardPage() {
                   <div className="space-y-1.5">
                     <FieldLabelWithHelp
                       label="Capacidade tampão"
-                      helpText="Alcalinidade (mg/L CaCO₃) estabiliza o pH durante a nitrificação no biofiltro."
+                      helpText="Alcalinidade (mg/L CaCO₃) estabiliza o pH durante a nitrificação. Sistema tamponado: mantida estável automaticamente nesta simulação."
                     />
                     <InputField
                       label="Alcalinidade"

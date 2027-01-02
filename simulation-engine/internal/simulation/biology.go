@@ -45,6 +45,7 @@ type BiologyParams struct {
 	GutEmptyingRatePerMin        float64 // k1 a 28°C (min^-1)
 	SdaAssimilationRatePerMin    float64 // k2_O2 a 28°C (min^-1)
 	TanExcretionRatePerMin       float64 // k2_TAN a 28°C (min^-1)
+	UneatenDecayRatePerMin       float64 // k_bod a 28°C (min^-1, meia-vida ~9.6h)
 }
 
 func DefaultBiologyParams() BiologyParams {
@@ -59,6 +60,7 @@ func DefaultBiologyParams() BiologyParams {
 		GutEmptyingRatePerMin:        0.0085,
 		SdaAssimilationRatePerMin:    0.0045,
 		TanExcretionRatePerMin:       0.0025,
+		UneatenDecayRatePerMin:       0.0012,
 	}
 }
 
@@ -370,8 +372,12 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 		state.AvgWeightGrams *= 1.0 + rDay*growthFeedFraction*tempFactor*odFactor
 	}
 
-	// Decomposição gradual da ração não consumida (gera DBO e TAN)
-	uneatenDecayKg := state.UneatenFeedKg * 0.05
+	// Decomposição de 1ª ordem da ração não consumida (gera DBO e TAN ao longo de horas)
+	decayRate := params.UneatenDecayRatePerMin
+	if decayRate <= 0 {
+		decayRate = 0.0012
+	}
+	uneatenDecayKg := state.UneatenFeedKg * (decayRate * q10TempFactor(state.TempC))
 	state.UneatenFeedKg -= uneatenDecayKg
 
 	mc.dailyFeedKg = dailyFeedKg
@@ -381,6 +387,32 @@ func stepFeedingAndGrowth(state SimulationState, input RunInput, params BiologyP
 	return state, mc, outcome
 }
 
+func odBioFactor(odMgL float64) float64 {
+	if odMgL >= 4.0 {
+		return 1.0
+	}
+	if odMgL >= 1.5 {
+		return 0.25 + ((odMgL-1.5)/(4.0-1.5))*(1.0-0.25)
+	}
+	if odMgL <= 0 {
+		return 0.05
+	}
+	return 0.05 + (odMgL/1.5)*(0.25-0.05)
+}
+
+func tempBioFactor(tempC float64) float64 {
+	if tempC >= 25.0 && tempC <= 32.0 {
+		return 1.0
+	}
+	if tempC >= 10.0 && tempC < 25.0 {
+		return 0.20 + ((tempC-10.0)/(25.0-10.0))*(1.0-0.20)
+	}
+	if tempC > 32.0 && tempC <= 38.0 {
+		return 1.0 - ((tempC-32.0)/(38.0-32.0))*(1.0-0.20)
+	}
+	return 0.20
+}
+
 func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyParams, mc minuteContext) (SimulationState, minuteContext) {
 	tanBasalKgMin := (CalculateTANProductionKgDay(mc.dailyFeedKg, input.ProteinPercent, params) / 1440.0) * params.BasalTANFraction
 	tanPostPrandialKgMin := CalculateTANProductionKgDay(mc.tanProcessedKg, input.ProteinPercent, params) * (1.0 - params.BasalTANFraction)
@@ -388,15 +420,26 @@ func stepNitrogenCycle(state SimulationState, input RunInput, params BiologyPara
 	tanProdKgMin := tanBasalKgMin + tanPostPrandialKgMin + tanUneatenKgMin
 	tanAddedMgL := (tanProdKgMin * 1e6) / mc.volL
 
-	biofilterPassRate := 0.0
-	if state.RecirculationActive {
-		biofilterPassRate = ((input.RecirculationFlowM3h / 60.0) / mc.volM3) * state.BiofilterEfficiency
+	odFactor := odBioFactor(state.OdMgL)
+	tempFactor := tempBioFactor(state.TempC)
+	aobEff := state.BiofilterEfficiency * odFactor * tempFactor
+	nobEff := aobEff
+	if odFactor < 0.80 || tempFactor < 0.80 || state.UneatenFeedKg > 0 {
+		nobEff *= 0.65
 	}
 
-	tanOxidizedMgL := state.TanMgL * math.Min(biofilterPassRate, 0.90)
+	aobPassRate := 0.0
+	nobPassRate := 0.0
+	if state.RecirculationActive {
+		hydraulicRate := (input.RecirculationFlowM3h / 60.0) / mc.volM3
+		aobPassRate = hydraulicRate * aobEff
+		nobPassRate = hydraulicRate * nobEff
+	}
+
+	tanOxidizedMgL := state.TanMgL * math.Min(aobPassRate, 0.90)
 	state.TanMgL = math.Max(0, state.TanMgL+tanAddedMgL-tanOxidizedMgL-state.TanMgL*mc.freshRateMin)
 
-	no2OxidizedMgL := state.No2MgL * math.Min(biofilterPassRate*1.2, 0.95)
+	no2OxidizedMgL := state.No2MgL * math.Min(nobPassRate*1.2, 0.95)
 	state.No2MgL = math.Max(0, state.No2MgL+tanOxidizedMgL-no2OxidizedMgL-state.No2MgL*mc.freshRateMin)
 
 	state.Nh3MgL = CalculateNH3MgL(state.TanMgL, state.Ph, state.TempC)
@@ -451,15 +494,30 @@ func stepCO2AndPH(state SimulationState, input RunInput, mc minuteContext) Simul
 
 func stepMortalityAndMetrics(state SimulationState) SimulationState {
 	mortRate := 0.0
-	if state.OdMgL < 3.0 {
-		mortRate += 0.002
+
+	switch {
+	case state.OdMgL < 1.5:
+		mortRate += 0.005 // hipóxia letal aguda (~26%/h)
+	case state.OdMgL < 3.0:
+		mortRate += 0.0001 // hipóxia crônica leve (~0.6%/h)
 	}
-	if state.Nh3MgL > 0.02 {
-		mortRate += 0.001
+
+	switch {
+	case state.Nh3MgL > 0.80:
+		mortRate += 0.002 // toxicidade aguda próxima ao LC50 (~11.3%/h)
+	case state.Nh3MgL > 0.20:
+		mortRate += 0.0003 // toxicidade moderada (~1.8%/h)
+	case state.Nh3MgL > 0.02:
+		mortRate += 0.00005 // estresse crônico (~0.3%/h)
 	}
-	if state.No2MgL > 2.0 {
-		mortRate += 0.0005
+
+	switch {
+	case state.No2MgL > 10.0:
+		mortRate += 0.0005 // toxicidade aguda (~3.0%/h)
+	case state.No2MgL > 2.0:
+		mortRate += 0.00005 // estresse crônico (~0.3%/h)
 	}
+
 	if mortRate > 0 && state.LivingFishCount > 0 {
 		state.mortalityRemainder += float64(state.LivingFishCount) * mortRate
 		deaths := int(state.mortalityRemainder)
@@ -551,8 +609,12 @@ func isMealMinute(simulatedMinute int, mealMinutes []int) bool {
 	return false
 }
 
+func q10TempFactor(tempC float64) float64 {
+	return math.Max(0.3, math.Min(1.5, math.Pow(2.0, (tempC-28.0)/10.0)))
+}
+
 func advanceDigestionPools(state SimulationState, params BiologyParams) (SimulationState, float64, float64) {
-	digestionTempFactor := math.Max(0.3, math.Min(1.5, math.Pow(2.0, (state.TempC-28.0)/10.0)))
+	digestionTempFactor := q10TempFactor(state.TempC)
 	k1Eff := params.GutEmptyingRatePerMin * digestionTempFactor
 	k2O2Eff := params.SdaAssimilationRatePerMin * digestionTempFactor
 	k2TanEff := params.TanExcretionRatePerMin * digestionTempFactor

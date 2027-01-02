@@ -589,3 +589,199 @@ func TestStepTemperature_ZeroTargetFallbackDoesNotDrift(t *testing.T) {
 		t.Fatalf("expected TempC to remain 27.0 when TargetTempC is zero, got %v", next.TempC)
 	}
 }
+
+func TestStepMortalityAndMetrics_RealisticTiers(t *testing.T) {
+	base := SimulationState{InitialFishCount: 1000, LivingFishCount: 1000, AvgWeightGrams: 200, OdMgL: 6.5, Nh3MgL: 0.005, No2MgL: 0.1}
+
+	// Estresse moderado (OD 3.5, NH3 0.015, NO2 1.0): zero morte
+	s := base
+	s.OdMgL, s.Nh3MgL, s.No2MgL = 3.5, 0.015, 1.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount != 1000 {
+		t.Fatalf("expected 0 deaths in moderate stress, got %d", 1000-s.LivingFishCount)
+	}
+
+	// Hipóxia crônica leve (OD 2.5 por 1h): ~0.6%/h (~6 peixes)
+	s = base
+	s.OdMgL = 2.5
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 990 || s.LivingFishCount > 998 {
+		t.Fatalf("expected mild chronic loss at OD=2.5 (990..998), got %d", s.LivingFishCount)
+	}
+
+	// Hipóxia letal aguda (OD 1.0 por 1h): ~26%/h (~740 vivos)
+	s = base
+	s.OdMgL = 1.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 700 || s.LivingFishCount > 780 {
+		t.Fatalf("expected acute loss at OD=1.0 (700..780), got %d", s.LivingFishCount)
+	}
+
+	// NH3 crônica leve (0.10 mg/L por 1h): ~0.3%/h (~3 peixes)
+	s = base
+	s.Nh3MgL = 0.10
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 994 || s.LivingFishCount > 999 {
+		t.Fatalf("expected mild chronic loss at NH3=0.10 (994..999), got %d", s.LivingFishCount)
+	}
+
+	// NH3 moderada (0.50 mg/L por 1h): ~1.8%/h (~18 peixes)
+	s = base
+	s.Nh3MgL = 0.50
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 975 || s.LivingFishCount > 988 {
+		t.Fatalf("expected moderate loss at NH3=0.50 (975..988), got %d", s.LivingFishCount)
+	}
+
+	// NH3 aguda (1.00 mg/L por 1h): ~11.3%/h (~887 vivos)
+	s = base
+	s.Nh3MgL = 1.00
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 875 || s.LivingFishCount > 900 {
+		t.Fatalf("expected acute loss at NH3=1.00 (875..900), got %d", s.LivingFishCount)
+	}
+
+	// NO2 crônico (5.0 mg/L por 1h): ~0.3%/h (~3 peixes)
+	s = base
+	s.No2MgL = 5.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 994 || s.LivingFishCount > 999 {
+		t.Fatalf("expected mild chronic loss at NO2=5.0 (994..999), got %d", s.LivingFishCount)
+	}
+
+	// NO2 agudo (15.0 mg/L por 1h): ~3.0%/h (~30 peixes)
+	s = base
+	s.No2MgL = 15.0
+	for i := 0; i < 60; i++ {
+		s = stepMortalityAndMetrics(s)
+	}
+	if s.LivingFishCount < 960 || s.LivingFishCount > 980 {
+		t.Fatalf("expected acute loss at NO2=15.0 (960..980), got %d", s.LivingFishCount)
+	}
+}
+
+func TestBiofilterFactors_ODAndTemp(t *testing.T) {
+	if got := odBioFactor(4.5); got != 1.0 {
+		t.Fatalf("expected odBioFactor=1.0 at OD=4.5, got %v", got)
+	}
+	if got := odBioFactor(2.75); !almostEqual(got, 0.625, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.625 at OD=2.75, got %v", got)
+	}
+	if got := odBioFactor(1.5); !almostEqual(got, 0.25, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.25 at OD=1.5, got %v", got)
+	}
+	if got := odBioFactor(0.75); !almostEqual(got, 0.15, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.15 at OD=0.75, got %v", got)
+	}
+	if got := odBioFactor(0.0); !almostEqual(got, 0.05, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.05 at OD=0.0, got %v", got)
+	}
+	if got := odBioFactor(-0.5); !almostEqual(got, 0.05, 1e-6) {
+		t.Fatalf("expected odBioFactor=0.05 at OD=-0.5, got %v", got)
+	}
+
+	if got := tempBioFactor(28.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 28C, got %v", got)
+	}
+	if got := tempBioFactor(25.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 25C, got %v", got)
+	}
+	if got := tempBioFactor(32.0); got != 1.0 {
+		t.Fatalf("expected tempBioFactor=1.0 at 32C, got %v", got)
+	}
+	if got := tempBioFactor(17.5); !almostEqual(got, 0.60, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.60 at 17.5C, got %v", got)
+	}
+	if got := tempBioFactor(10.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 10C, got %v", got)
+	}
+	if got := tempBioFactor(35.0); !almostEqual(got, 0.60, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.60 at 35C, got %v", got)
+	}
+	if got := tempBioFactor(38.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 38C, got %v", got)
+	}
+	if got := tempBioFactor(8.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 8C, got %v", got)
+	}
+	if got := tempBioFactor(40.0); !almostEqual(got, 0.20, 1e-6) {
+		t.Fatalf("expected tempBioFactor=0.20 at 40C, got %v", got)
+	}
+}
+
+func TestStepNitrogenCycle_NitriteAccumulatesUnderOrganicOverload(t *testing.T) {
+	input := RunInput{
+		FishCount:            1000,
+		AvgWeightGrams:       140,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.05,
+		DailyFeedRatePercent: 3.0,
+		ProteinPercent:       32.0,
+		WaterTempCelsius:     28.0,
+		PH:                   7.2,
+	}
+	params := DefaultBiologyParams()
+	healthy := NewInitialState(input)
+	overloaded := NewInitialState(input)
+	overloaded.UneatenFeedKg = 2.0
+
+	for m := 1; m <= 60; m++ {
+		healthy = StepMinute(healthy, input, params, m, 0)
+		overloaded = StepMinute(overloaded, input, params, m, 0.05)
+	}
+	if overloaded.No2MgL <= healthy.No2MgL*1.5 {
+		t.Fatalf("expected higher NO2 accumulation under overload (healthy=%.3f, overloaded=%.3f)", healthy.No2MgL, overloaded.No2MgL)
+	}
+}
+
+func TestStepDissolvedOxygen_OverfeedingSmoothDecay(t *testing.T) {
+	input := RunInput{
+		FishCount:            1000,
+		AvgWeightGrams:       600,
+		TankVolumeM3:         10,
+		TotalSystemVolumeM3:  13.33,
+		RecirculationFlowM3h: 13.33,
+		FreshWaterFlowM3h:    0.1889,
+		AerationCapacity:     1.0,
+		DailyFeedRatePercent: 3.0,
+		ProteinPercent:       28.0,
+		WaterTempCelsius:     27.0,
+		PH:                   7.2,
+	}
+	params := DefaultBiologyParams()
+	state := NewInitialState(input)
+
+	for m := 1; m <= 59; m++ {
+		state = StepMinute(state, input, params, m, 0)
+	}
+
+	// Sobrecarga severa (18 kg): no 1o minuto nao deve zerar o OD instantaneamente
+	state = StepMinute(state, input, params, 60, 18.0)
+	if state.OdMgL <= 4.0 {
+		t.Fatalf("expected smooth initial DO drop (> 4.0 mg/L at minute 60), got %.3f", state.OdMgL)
+	}
+
+	// Ao longo de 30 minutos a DBO deve reduzir gradualmente o OD para faixa de hipoxia (< 3.0 mg/L)
+	for m := 61; m <= 90; m++ {
+		state = StepMinute(state, input, params, m, 0)
+	}
+	if state.OdMgL >= 3.0 {
+		t.Fatalf("expected gradual DO sag below 3.0 mg/L after 30 min of overfeeding, got %.3f", state.OdMgL)
+	}
+}

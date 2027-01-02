@@ -48,5 +48,10 @@ describe('AnalogKpiStrip', () => {
     expect(caCard).toHaveTextContent('—');
     expect(caCard).not.toHaveTextContent('0,00');
     expect(caCard).not.toHaveTextContent('Estável');
+    expect(
+      screen.getByRole('button', {
+        name: 'Explicação sobre Conversão Alimentar indisponível',
+      }),
+    ).toBeInTheDocument();
   });
 });

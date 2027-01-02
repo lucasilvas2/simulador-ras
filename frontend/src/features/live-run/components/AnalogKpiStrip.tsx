@@ -5,6 +5,7 @@ import {
 } from '../../../shared/domain/rasThresholds';
 import type { TelemetryPoint } from '../../../shared/api/types';
 import { Card } from '../../../shared/ui/Card';
+import { HelpTooltip } from '../../../shared/ui/HelpTooltip';
 import { StatusBadge } from '../../../shared/ui/StatusBadge';
 import { cn } from '../../../shared/ui/cn';
 
@@ -61,6 +62,13 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
       ? ` · ${(latestPoint.biomassKg / volumeM3).toFixed(1).replace('.', ',')} kg/m³`
       : '';
 
+  const caHelpText =
+    latestPoint && !hasFcr
+      ? latestPoint.cumulativeFeedKg <= 0
+        ? 'A Conversão Alimentar (CA) passa a ser calculada após o início dos tratos e um ganho mínimo de biomassa (+0,5% da biomassa inicial).'
+        : 'CA indisponível porque ainda não há ganho líquido de biomassa (+0,5% da inicial) ou houve perda de biomassa por mortalidade.'
+      : undefined;
+
   const items = [
     {
       label: 'Oxigênio Dissolvido (OD)',
@@ -100,6 +108,8 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
       hint: 'Ideal ≤ 1,3 · Crítico > 1,5',
       status: caStatus,
       pct: latestPoint && hasFcr ? clampPct(latestPoint.fcr, 0.8, 2.5) : 0,
+      helpText: caHelpText,
+      helpLabel: 'Explicação sobre Conversão Alimentar indisponível',
     },
   ];
 
@@ -114,8 +124,11 @@ export function AnalogKpiStrip({ latestPoint, volumeM3 }: AnalogKpiStripProps) {
           className={cn('space-y-2 p-3.5', cardBorderClass(item.status))}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-text-muted">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted">
               {item.label}
+              {item.helpText && (
+                <HelpTooltip text={item.helpText} label={item.helpLabel} />
+              )}
             </span>
             {item.status && <StatusBadge status={item.status} />}
           </div>
