@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   classifyDissolvedOxygen,
@@ -81,15 +82,26 @@ export function LiveRunPage() {
         ? statusMeta.label
         : null;
 
-  const timelineItems = deriveActionTimeline(
-    snapshot?.config.scheduledFaults ?? [],
-    events,
-    currentMinute,
-    isTerminal,
-    {
-      batch: snapshot?.config.batch,
-      durationSimulatedMinutes: snapshot?.config.durationSimulatedMinutes,
-    }
+  const timelineItems = useMemo(
+    () =>
+      deriveActionTimeline(
+        snapshot?.config.scheduledFaults ?? [],
+        events,
+        currentMinute,
+        isTerminal,
+        {
+          batch: snapshot?.config.batch,
+          durationSimulatedMinutes: snapshot?.config.durationSimulatedMinutes,
+        }
+      ),
+    [
+      snapshot?.config.scheduledFaults,
+      snapshot?.config.batch,
+      snapshot?.config.durationSimulatedMinutes,
+      events,
+      currentMinute,
+      isTerminal,
+    ]
   );
   const nextScheduledItem =
     timelineItems.find((item) => item.status === 'SCHEDULED') ?? null;
@@ -97,16 +109,20 @@ export function LiveRunPage() {
     ? { minute: nextScheduledItem.minute, title: nextScheduledItem.title }
     : null;
 
-  const recentAlerts = [...alerts].reverse().slice(0, 5);
-  const latestCancelRejectionEvent = [...events]
-    .reverse()
-    .find(
-      (ev) =>
-        (ev.action === 'CANCEL_SCHEDULED' ||
-          ev.kind === 'CANCEL_SCHEDULED' ||
-          ev.action === 'CANCEL_NEXT_MEAL') &&
-        ev.status === 'REJECTED'
-    );
+  const recentAlerts = useMemo(() => [...alerts].reverse().slice(0, 5), [alerts]);
+  const latestCancelRejectionEvent = useMemo(
+    () =>
+      [...events]
+        .reverse()
+        .find(
+          (ev) =>
+            (ev.action === 'CANCEL_SCHEDULED' ||
+              ev.kind === 'CANCEL_SCHEDULED' ||
+              ev.action === 'CANCEL_NEXT_MEAL') &&
+            ev.status === 'REJECTED'
+        ),
+    [events]
+  );
   const latestCancelRejection = latestCancelRejectionEvent
     ? latestCancelRejectionEvent.reason ||
       'Não foi possível cancelar a ação agendada.'
@@ -153,6 +169,7 @@ export function LiveRunPage() {
             events={events}
             currentMinute={currentMinute}
             feedMealsPerDay={snapshot?.config.batch?.feedMealsPerDay}
+            isPaused={status !== 'RUNNING'}
             className="lg:h-[296px]"
           />
           <ActionTimelineCard

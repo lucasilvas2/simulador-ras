@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Legend,
@@ -110,23 +110,30 @@ function renderEventMarkers(
   chartPrefix: string,
   totalSpanMinutes: number
 ) {
-  const mealMarkers = eventMarkers.filter(
-    (m) => m.kind === 'MEAL_FEED' || m.kind === 'MEAL_FEED_HYPOXIA'
-  );
+  const mealMinutes: number[] = [];
+  for (const m of eventMarkers) {
+    if (m.kind === 'MEAL_FEED' || m.kind === 'MEAL_FEED_HYPOXIA') {
+      mealMinutes.push(m.minute);
+    }
+  }
   const minGap = totalSpanMinutes * 0.12;
+  const tooManyMeals = mealMinutes.length > 4;
 
+  let mealIdx = 0;
   return eventMarkers.map((marker, idx) => {
     const key = `${chartPrefix}-marker-${marker.minute}-${marker.kind}-${idx}`;
     const isMeal =
       marker.kind === 'MEAL_FEED' || marker.kind === 'MEAL_FEED_HYPOXIA';
 
     if (isMeal) {
-      const isCrowded =
-        mealMarkers.length > 4 ||
-        mealMarkers.some(
-          (other) =>
-            other !== marker && Math.abs(other.minute - marker.minute) < minGap
-        );
+      const prevGap =
+        mealIdx > 0 ? Math.abs(marker.minute - mealMinutes[mealIdx - 1]) : Infinity;
+      const nextGap =
+        mealIdx + 1 < mealMinutes.length
+          ? Math.abs(mealMinutes[mealIdx + 1] - marker.minute)
+          : Infinity;
+      mealIdx += 1;
+      const isCrowded = tooManyMeals || prevGap < minGap || nextGap < minGap;
       const displayLabel = isCrowded ? '🍽️' : marker.label;
       const stroke =
         marker.kind === 'MEAL_FEED_HYPOXIA'
@@ -160,7 +167,9 @@ function renderEventMarkers(
   });
 }
 
-export function TelemetryCharts({
+const MAX_VISIBLE_CHART_POINTS = 360;
+
+export const TelemetryCharts = memo(function TelemetryCharts({
   points,
   syncId = 'ras-live',
   faultWindows,
@@ -192,16 +201,7 @@ export function TelemetryCharts({
     [eventMarkers, events]
   );
 
-  const chartData: ChartPoint[] = useMemo(
-    () =>
-      points.map((point) => ({
-        ...point,
-        mortalityPct: Number(Math.max(0, 100 - point.survivalPct).toFixed(2)),
-      })),
-    [points]
-  );
-
-  const totalLen = chartData.length;
+  const totalLen = points.length;
   const startIdx = windowRange
     ? Math.max(0, Math.min(windowRange[0], Math.max(0, totalLen - 1)))
     : 0;
@@ -223,27 +223,31 @@ export function TelemetryCharts({
     return set;
   }, [resolvedEventMarkers, resolvedFaultWindows]);
 
-  const visibleData = useMemo(() => {
-    if (chartData.length === 0) return [];
-    const sliced = chartData.slice(startIdx, endIdx + 1);
-    if (sliced.length <= 720) {
-      return sliced;
-    }
-    const step = Math.ceil(sliced.length / 720);
+  const visibleData: ChartPoint[] = useMemo(() => {
+    if (totalLen === 0) return [];
+    const span = endIdx - startIdx + 1;
+    const step =
+      span <= MAX_VISIBLE_CHART_POINTS
+        ? 1
+        : Math.ceil(span / MAX_VISIBLE_CHART_POINTS);
     const sampled: ChartPoint[] = [];
-    for (let i = 0; i < sliced.length; i++) {
-      const pt = sliced[i];
+    for (let i = startIdx; i <= endIdx; i++) {
+      const pt = points[i];
       if (
-        i === 0 ||
-        i === sliced.length - 1 ||
-        i % step === 0 ||
+        step === 1 ||
+        i === startIdx ||
+        i === endIdx ||
+        (i - startIdx) % step === 0 ||
         importantMinutes.has(pt.simulatedMinute)
       ) {
-        sampled.push(pt);
+        sampled.push({
+          ...pt,
+          mortalityPct: Number(Math.max(0, 100 - pt.survivalPct).toFixed(2)),
+        });
       }
     }
     return sampled;
-  }, [chartData, startIdx, endIdx, importantMinutes]);
+  }, [points, totalLen, startIdx, endIdx, importantMinutes]);
 
   const firstMinute = visibleData[0]?.simulatedMinute ?? 0;
   const lastMinute = visibleData[visibleData.length - 1]?.simulatedMinute ?? 0;
@@ -750,4 +754,4 @@ export function TelemetryCharts({
       )}
     </div>
   );
-}
+});

@@ -39,12 +39,32 @@ export interface UseRunStreamResult {
 
 const TERMINAL_STATUSES = new Set<RunStatus>(['COMPLETED', 'STOPPED', 'FAILED']);
 
+const TELEMETRY_FLUSH_INTERVAL_MS = 250;
+
+function isStrictlyOrderedAfter(
+  existing: TelemetryPoint[],
+  incoming: TelemetryPoint[]
+): boolean {
+  let prevMinute =
+    existing.length > 0 ? existing[existing.length - 1].simulatedMinute : -Infinity;
+  for (const point of incoming) {
+    if (point.simulatedMinute <= prevMinute) {
+      return false;
+    }
+    prevMinute = point.simulatedMinute;
+  }
+  return true;
+}
+
 function mergeTelemetryPoints(
   existing: TelemetryPoint[],
   incoming: TelemetryPoint[]
 ): TelemetryPoint[] {
   if (incoming.length === 0) {
     return existing;
+  }
+  if (isStrictlyOrderedAfter(existing, incoming)) {
+    return existing.length === 0 ? [...incoming] : [...existing, ...incoming];
   }
   const byMinute = new Map<number, TelemetryPoint>();
   for (const point of existing) {
@@ -82,6 +102,9 @@ export function useRunStream(runId: string): UseRunStreamResult {
   const [error, setError] = useState<string | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
+  const pendingPointsRef = useRef<TelemetryPoint[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFlushAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (!runId) {
@@ -89,6 +112,21 @@ export function useRunStream(runId: string): UseRunStreamResult {
     }
 
     let cancelled = false;
+
+    const flushPendingPoints = () => {
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      if (cancelled || pendingPointsRef.current.length === 0) {
+        pendingPointsRef.current = [];
+        return;
+      }
+      lastFlushAtRef.current = Date.now();
+      const batch = pendingPointsRef.current;
+      pendingPointsRef.current = [];
+      setPoints((prev) => mergeTelemetryPoints(prev, batch));
+    };
 
     async function hydrateAndSubscribe() {
       try {
@@ -137,12 +175,23 @@ export function useRunStream(runId: string): UseRunStreamResult {
           try {
             const payload = JSON.parse(rawEvent.data) as TelemetrySsePayload;
             if (typeof payload.speedMultiplier === 'number') {
-              setSpeedMultiplier(payload.speedMultiplier);
+              setSpeedMultiplier((prev) =>
+                prev === payload.speedMultiplier ? prev : payload.speedMultiplier
+              );
             }
-            if (Array.isArray(payload.points)) {
-              setPoints((prev) => mergeTelemetryPoints(prev, payload.points));
+            if (Array.isArray(payload.points) && payload.points.length > 0) {
+              pendingPointsRef.current.push(...payload.points);
+              const elapsed = Date.now() - lastFlushAtRef.current;
+              if (elapsed >= TELEMETRY_FLUSH_INTERVAL_MS) {
+                flushPendingPoints();
+              } else if (flushTimerRef.current === null) {
+                flushTimerRef.current = setTimeout(
+                  flushPendingPoints,
+                  TELEMETRY_FLUSH_INTERVAL_MS - elapsed
+                );
+              }
             }
-            setIsReconnecting(false);
+            setIsReconnecting((prev) => (prev ? false : prev));
           } catch {
             // Ignora payload malformado
           }
@@ -164,6 +213,7 @@ export function useRunStream(runId: string): UseRunStreamResult {
             const runEvent = JSON.parse(rawEvent.data) as RunEvent;
             setEvents((prev) => appendUniqueByKey(prev, runEvent));
             if (runEvent.action === 'PAUSE') {
+              flushPendingPoints();
               setStatus('PAUSED');
             } else if (runEvent.action === 'RESUME') {
               setStatus('RUNNING');
@@ -183,6 +233,7 @@ export function useRunStream(runId: string): UseRunStreamResult {
           if (cancelled) return;
           try {
             const payload = JSON.parse(rawEvent.data) as RunCompletedSsePayload;
+            flushPendingPoints();
             setStatus(payload.finalStatus);
             setSnapshot((prev) =>
               prev
@@ -221,6 +272,11 @@ export function useRunStream(runId: string): UseRunStreamResult {
 
     return () => {
       cancelled = true;
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingPointsRef.current = [];
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
